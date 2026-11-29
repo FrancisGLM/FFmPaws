@@ -1,235 +1,255 @@
+/**
+ * Motor de RESPALDO: ffmpeg.wasm (x264 por software). Se usa cuando WebCodecs no puede
+ * procesar el archivo (códec de entrada no soportado, navegador sin VideoEncoder, etc.).
+ *
+ * Optimizaciones respecto a la versión anterior:
+ *  - Núcleo multihilo (core-mt) cuando la página está "cross-origin isolated" (SharedArrayBuffer).
+ *  - Núcleo servido desde el mismo origen (cacheable) en vez de bajarlo de unpkg en cada carga.
+ *  - El video se monta con WORKERFS: no se copia entero a la memoria de WASM.
+ *  - Carga perezosa: solo se descarga si realmente hace falta.
+ *  - Cancelación real, progreso/ETA por trabajo y limpieza garantizada de archivos temporales.
+ *  - Cadena de filtros más barata (fps -> crop -> scale) y escalado bilinear.
+ */
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile, toBlobURL } from '@ffmpeg/util';
+import { fetchFile } from '@ffmpeg/util';
+import { CancelError, getExt } from '../utils/files';
 
-let ffmpegInstance = null;
+export { formatBytes } from '../utils/files';
+
+let instance = null; // { ffmpeg, threaded }
 let loadPromise = null;
 
-export const formatBytes = (bytes) => {
-  if (!bytes || bytes <= 0) return '0 B';
-  if (bytes > 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
-  if (bytes > 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-  return (bytes / 1024).toFixed(0) + ' KB';
-};
+export const canUseThreads = () =>
+  typeof SharedArrayBuffer !== 'undefined' && typeof self !== 'undefined' && self.crossOriginIsolated === true;
 
-/**
- * Initializes FFmpeg singleton.
- *
- * Key insight: @ffmpeg/ffmpeg v0.12 spawns an internal Web Worker of type "module".
- * That worker tries to dynamically `import()` the coreURL we pass.
- * For that dynamic import to succeed inside the worker, the URL must point to a
- * valid ES module that exports `createFFmpegCore` as its default export.
- *
- * The @ffmpeg/core ESM build (`dist/esm/ffmpeg-core.js`) satisfies this requirement.
- * We use `toBlobURL` to download it from a CDN and convert it to a same-origin
- * blob URL, which avoids CORS/COEP issues while keeping the module structure intact.
- */
-export async function getFFmpeg(onStatusUpdate, onLog, onProgress) {
-  if (ffmpegInstance && ffmpegInstance.loaded) {
-    return ffmpegInstance;
-  }
+export const getThreadCount = () => Math.max(1, Math.min(8, navigator.hardwareConcurrency || 4));
 
-  if (loadPromise) {
-    return loadPromise;
-  }
+const coreBase = (dir) => `${window.location.origin}${import.meta.env.BASE_URL}ffmpeg/${dir}`;
+
+async function loadCore(onStatus, threaded) {
+  const base = coreBase(threaded ? 'mt' : 'st');
+  const ffmpeg = new FFmpeg();
+  onStatus?.({
+    status: 'loading',
+    text: threaded ? `Cargando motor multihilo (${getThreadCount()} hilos)...` : 'Cargando motor de respaldo...',
+    pct: 30,
+  });
+  await ffmpeg.load({
+    coreURL: `${base}/ffmpeg-core.js`,
+    wasmURL: `${base}/ffmpeg-core.wasm`,
+    ...(threaded ? { workerURL: `${base}/ffmpeg-core.worker.js` } : {}),
+  });
+  return { ffmpeg, threaded };
+}
+
+/** Singleton con carga perezosa. Intenta multihilo y, si falla, cae a un solo hilo. */
+export async function getFFmpeg(onStatus) {
+  if (instance?.ffmpeg.loaded) return instance;
+  if (loadPromise) return loadPromise;
 
   loadPromise = (async () => {
-    onStatusUpdate?.({ status: 'loading', text: 'Iniciando descarga del motor...', pct: 5 });
-
-    const ffmpeg = new FFmpeg();
-
-    ffmpeg.on('log', ({ message }) => {
-      onLog?.(message);
-    });
-
-    ffmpeg.on('progress', ({ progress }) => {
-      onProgress?.(Math.min(100, Math.max(0, Math.round(progress * 100))));
-    });
-
-    // Use the ESM build from unpkg CDN — this is what the worker can `import()`.
-    const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
-
-    try {
-      onStatusUpdate?.({ status: 'loading', text: 'Descargando ffmpeg-core.js...', pct: 15 });
-      const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript');
-
-      onStatusUpdate?.({ status: 'loading', text: 'Descargando ffmpeg-core.wasm (~32 MB)...', pct: 40 });
-      const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm');
-
-      onStatusUpdate?.({ status: 'loading', text: 'Inicializando motor WebAssembly...', pct: 85 });
-
-      await ffmpeg.load({
-        coreURL,
-        wasmURL,
-      });
-
-      ffmpegInstance = ffmpeg;
-      onStatusUpdate?.({ status: 'ready', text: 'Motor listo', pct: 100 });
-      return ffmpeg;
-    } catch (err) {
-      console.error('Error al cargar FFmpeg WASM:', err);
-      onStatusUpdate?.({
-        status: 'error',
-        text: 'Error al cargar · clic para reintentar',
-        pct: 0,
-        error: err.message,
-      });
-      loadPromise = null;
-      throw err;
+    onStatus?.({ status: 'loading', text: 'Descargando motor FFmpeg...', pct: 10 });
+    let result = null;
+    if (canUseThreads()) {
+      try {
+        result = await loadCore(onStatus, true);
+      } catch (err) {
+        console.warn('Núcleo multihilo no disponible, usando un solo hilo:', err);
+      }
     }
-  })();
+    if (!result) result = await loadCore(onStatus, false);
+    instance = result;
+    onStatus?.({
+      status: 'ready',
+      text: result.threaded ? `Motor listo · ${getThreadCount()} hilos` : 'Motor listo',
+      pct: 100,
+    });
+    return result;
+  })().catch((err) => {
+    loadPromise = null;
+    instance = null;
+    onStatus?.({ status: 'error', text: 'Error al cargar · clic para reintentar', pct: 0, error: err.message });
+    throw err;
+  });
 
   return loadPromise;
 }
 
+const timeToSec = (h, m, s) => parseInt(h, 10) * 3600 + parseInt(m, 10) * 60 + parseFloat(s);
+
 /**
- * Runs compression on a video file with specified parameters.
- * Now supports trim, crop, and watermark settings.
- *
- * settings: { crf, width, presetSpeed, fps, audioBitrate, muteAudio }
- * extras:   { trimStart, trimEnd, cropRect, watermark }
- *   - trimStart / trimEnd: seconds (0 = unused)
- *   - cropRect: { x, y, w, h } in percentages of video (100 = full)
- *   - watermark: { file, x, y, scale, opacity } — file is a File/Blob, x/y/scale in %, opacity 0-1
+ * Construye los argumentos de ffmpeg. Exportada para poder probarla de forma aislada.
  */
-export async function compressVideo({ file, settings, extras, onLog, onProgress, onStatus }) {
-  onStatus?.('Preparando motor...');
-  const ffmpeg = await getFFmpeg();
+export function buildArgs({ inputPath, outputName, watermarkName, settings, extras, threads }) {
+  const args = ['-hide_banner', '-nostdin'];
+  const hasTrimStart = extras?.trimStart > 0;
 
-  // Determine file extension
-  const extMatch = file.name.match(/\.[a-zA-Z0-9]+$/);
-  const ext = extMatch ? extMatch[0].toLowerCase() : '.mp4';
-  const inputName = `input_${Date.now()}${ext}`;
-  const outputName = `output_${Date.now()}.mp4`;
-  let watermarkInputName = null;
+  if (threads > 1) args.push('-threads', String(threads));
+  if (hasTrimStart) args.push('-ss', String(extras.trimStart));
+  args.push('-i', inputPath);
+  if (watermarkName) args.push('-i', watermarkName);
 
-  onStatus?.('Cargando video en memoria del navegador...');
-  await ffmpeg.writeFile(inputName, await fetchFile(file));
-
-  // Load watermark image if provided
-  if (extras?.watermark?.file) {
-    const wmExt = extras.watermark.file.name?.match(/\.[a-zA-Z0-9]+$/)?.[0] || '.png';
-    watermarkInputName = `watermark_${Date.now()}${wmExt}`;
-    onStatus?.('Cargando marca de agua...');
-    await ffmpeg.writeFile(watermarkInputName, await fetchFile(extras.watermark.file));
+  if (extras?.trimEnd > 0) {
+    const duration = extras.trimEnd - (hasTrimStart ? extras.trimStart : 0);
+    if (duration > 0) args.push('-t', duration.toFixed(3));
   }
 
-  // Build FFmpeg command arguments
-  const args = [];
+  // Cadena de filtros ordenada para procesar la menor cantidad de píxeles posible:
+  // primero se descartan fotogramas, luego se recorta y al final se escala.
+  const vf = [];
+  if (settings.fps > 0) vf.push(`fps=${settings.fps}`);
 
-  // Trim: -ss before -i for fast seeking
-  if (extras?.trimStart && extras.trimStart > 0) {
-    args.push('-ss', String(extras.trimStart));
+  const c = extras?.cropRect;
+  if (c && (c.x !== 0 || c.y !== 0 || c.w !== 100 || c.h !== 100)) {
+    const f = (v) => (v / 100).toFixed(5);
+    // Dimensiones pares: requisito de yuv420p / H.264.
+    vf.push(
+      `crop='trunc(iw*${f(c.w)}/2)*2':'trunc(ih*${f(c.h)}/2)*2':'trunc(iw*${f(c.x)}/2)*2':'trunc(ih*${f(c.y)}/2)*2'`
+    );
+  }
+  if (settings.width > 0) {
+    vf.push(`scale='min(${settings.width},iw)':-2:flags=bilinear`);
   }
 
-  args.push('-i', inputName);
-
-  // Trim: -to for end time (relative to -ss if used)
-  if (extras?.trimEnd && extras.trimEnd > 0) {
-    const duration = (extras.trimStart && extras.trimStart > 0)
-      ? extras.trimEnd - extras.trimStart
-      : extras.trimEnd;
-    if (duration > 0) {
-      args.push('-t', String(duration));
-    }
-  }
-
-  // Add watermark as second input
-  if (watermarkInputName) {
-    args.push('-i', watermarkInputName);
-  }
-
-  // Video Codec & Quality
-  args.push('-c:v', 'libx264');
-  args.push('-crf', String(settings.crf));
-  args.push('-preset', settings.presetSpeed || 'veryfast');
-  args.push('-pix_fmt', 'yuv420p');
-
-  // Build video filter chain
-  const vfFilters = [];
-
-  // Resolution Scaling
-  if (settings.width && settings.width > 0) {
-    vfFilters.push(`scale='min(${settings.width},iw)':-2`);
-  }
-
-  // Crop filter
-  if (extras?.cropRect) {
-    const { x, y, w, h } = extras.cropRect;
-    if (x !== 0 || y !== 0 || w !== 100 || h !== 100) {
-      // Convert percentage to pixel expressions
-      const cropW = `iw*${(w / 100).toFixed(4)}`;
-      const cropH = `ih*${(h / 100).toFixed(4)}`;
-      const cropX = `iw*${(x / 100).toFixed(4)}`;
-      const cropY = `ih*${(y / 100).toFixed(4)}`;
-      vfFilters.push(`crop=${cropW}:${cropH}:${cropX}:${cropY}`);
-    }
-  }
-
-  // Apply video filters (without watermark for now)
-  if (watermarkInputName) {
-    // Complex filtergraph for watermark overlay
+  if (watermarkName) {
     const wm = extras.watermark;
-    // Scale watermark relative to video width, position in %
-    const wmScaleW = `iw*${(wm.scale / 100).toFixed(4)}`;
-    const overlayX = `main_w*${(wm.x / 100).toFixed(4)}`;
-    const overlayY = `main_h*${(wm.y / 100).toFixed(4)}`;
-    const opacity = wm.opacity.toFixed(2);
-
-    let filterComplex = '';
-
-    // Pre-filters on input video
-    if (vfFilters.length > 0) {
-      filterComplex += `[0:v]${vfFilters.join(',')}[base];`;
-    } else {
-      filterComplex += '[0:v]null[base];';
-    }
-
-    // Scale watermark and set opacity
-    filterComplex += `[1:v]scale=${wmScaleW}:-1,format=rgba,colorchannelmixer=aa=${opacity}[wm];`;
-
-    // Overlay
-    filterComplex += `[base][wm]overlay=${overlayX}:${overlayY}[out]`;
-
-    args.push('-filter_complex', filterComplex);
-    args.push('-map', '[out]');
-    args.push('-map', '0:a?');
-  } else if (vfFilters.length > 0) {
-    args.push('-vf', vfFilters.join(','));
+    const op = wm.opacity.toFixed(2);
+    const sc = (wm.scale / 100).toFixed(4);
+    const px = (wm.x / 100).toFixed(4);
+    const py = (wm.y / 100).toFixed(4);
+    const base = vf.length ? `[0:v]${vf.join(',')}[base];` : '[0:v]null[base];';
+    // scale2ref: el tamaño del logo es relativo al ANCHO DEL VIDEO (antes lo era al del propio logo).
+    const graph =
+      base +
+      `[1:v]format=rgba,colorchannelmixer=aa=${op}[wm0];` +
+      `[wm0][base]scale2ref=w='trunc(main_w*${sc}/2)*2':h='trunc(ow/a/2)*2'[wm][b2];` +
+      `[b2][wm]overlay='min(main_w*${px},main_w-overlay_w)':'min(main_h*${py},main_h-overlay_h)'[out]`;
+    args.push('-filter_complex', graph, '-map', '[out]');
+  } else {
+    args.push('-map', '0:v:0');
+    if (vf.length) args.push('-vf', vf.join(','));
   }
 
-  // Target FPS if specified
-  if (settings.fps && settings.fps > 0) {
-    args.push('-r', String(settings.fps));
-  }
-
-  // Audio Codec & Bitrate
+  // Solo la primera pista de audio; se descartan subtítulos/datos (los .mkv con subtítulos
+  // hacían fallar el muxer de MP4).
   if (settings.muteAudio) {
     args.push('-an');
   } else {
-    args.push('-c:a', 'aac');
-    args.push('-b:a', settings.audioBitrate || '128k');
+    args.push('-map', '0:a:0?', '-c:a', 'aac', '-b:a', settings.audioBitrate || '128k', '-ac', '2');
   }
+  args.push('-sn', '-dn');
 
-  // Fast start for web streaming
-  args.push('-movflags', '+faststart');
-  args.push(outputName);
+  args.push(
+    '-c:v', 'libx264',
+    '-preset', settings.presetSpeed || 'superfast',
+    '-crf', String(settings.crf),
+    '-pix_fmt', 'yuv420p',
+    '-max_muxing_queue_size', '1024',
+    '-movflags', '+faststart',
+  );
+  if (threads > 1) args.push('-threads', String(threads));
+  args.push('-y', outputName);
+  return args;
+}
 
-  onStatus?.('Procesando video con FFmpeg...');
-  onLog?.(`> ffmpeg ${args.join(' ')}`);
-  await ffmpeg.exec(args);
+export async function ffmpegCompress({ file, settings, extras, probe, onStatus, onProgress, onLog, onEngine, signal }) {
+  onStatus?.('Preparando motor...');
+  const { ffmpeg, threaded } = await getFFmpeg((s) => onEngine?.(s));
+  if (signal?.aborted) throw new CancelError();
 
-  onStatus?.('Generando archivo final...');
-  const data = await ffmpeg.readFile(outputName);
-  const compressedBlob = new Blob([data.buffer], { type: 'video/mp4' });
+  const stamp = Date.now();
+  const ext = getExt(file.name);
+  const inputName = `input${ext}`;
+  const outputName = `output_${stamp}.mp4`;
+  const wmName = extras?.watermark?.file ? `wm_${stamp}${getExt(extras.watermark.file.name, '.png')}` : null;
+  const mountDir = `/in_${stamp}`;
+  let mounted = false;
+  let wroteInputToMem = false;
+  let inputPath;
 
-  // Cleanup temporary files in WASM memory
+  const expected = (() => {
+    const total = probe?.duration || 0;
+    const start = extras?.trimStart > 0 ? extras.trimStart : 0;
+    const end = extras?.trimEnd > 0 ? Math.min(extras.trimEnd, total || Infinity) : total;
+    return Math.max(0, (end || 0) - start);
+  })();
+
+  const started = performance.now();
+  const onFfLog = ({ message }) => {
+    onLog?.(message);
+    const t = message.match(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    if (t && expected > 0) {
+      const done = timeToSec(t[1], t[2], t[3]);
+      const p = Math.min(0.99, Math.max(0, done / expected));
+      const elapsed = (performance.now() - started) / 1000;
+      const sp = message.match(/speed=\s*([\d.]+)x/);
+      onProgress?.({
+        pct: Math.round(p * 100),
+        etaSec: p > 0.02 ? (elapsed / p) * (1 - p) : null,
+        speed: sp ? parseFloat(sp[1]) : 0,
+      });
+    }
+  };
+  const onAbort = () => {
+    try { ffmpeg.terminate(); } catch { /* noop */ }
+    instance = null;
+    loadPromise = null;
+  };
+
+  ffmpeg.on('log', onFfLog);
+  signal?.addEventListener('abort', onAbort);
+
   try {
-    await ffmpeg.deleteFile(inputName);
-    await ffmpeg.deleteFile(outputName);
-    if (watermarkInputName) await ffmpeg.deleteFile(watermarkInputName);
-  } catch (e) {
-    console.warn('Non-critical cleanup warning:', e);
-  }
+    // WORKERFS: ffmpeg lee el File directamente, sin copiarlo a la memoria de WASM.
+    onStatus?.('Abriendo video...');
+    try {
+      const named = new File([file], inputName, { type: file.type });
+      await ffmpeg.createDir(mountDir);
+      await ffmpeg.mount('WORKERFS', { files: [named] }, mountDir);
+      mounted = true;
+      inputPath = `${mountDir}/${inputName}`;
+    } catch (e) {
+      console.warn('WORKERFS no disponible, copiando a memoria:', e);
+      onStatus?.('Cargando video en memoria...');
+      await ffmpeg.writeFile(inputName, await fetchFile(file));
+      wroteInputToMem = true;
+      inputPath = inputName;
+    }
 
-  return compressedBlob;
+    if (wmName) await ffmpeg.writeFile(wmName, await fetchFile(extras.watermark.file));
+
+    const args = buildArgs({
+      inputPath, outputName, watermarkName: wmName, settings, extras,
+      threads: threaded ? getThreadCount() : 1,
+    });
+
+    onStatus?.(threaded ? `Comprimiendo (${getThreadCount()} hilos)...` : 'Comprimiendo...');
+    onLog?.(`> ffmpeg ${args.join(' ')}`);
+    const rc = await ffmpeg.exec(args);
+    if (signal?.aborted) throw new CancelError();
+    if (rc !== 0) throw new Error(`FFmpeg terminó con código ${rc}. Revisá el registro para más detalles.`);
+
+    onStatus?.('Generando archivo final...');
+    const data = await ffmpeg.readFile(outputName);
+    if (!data?.length) throw new Error('El archivo resultante está vacío');
+    onProgress?.({ pct: 100, etaSec: 0, speed: 0 });
+    return new Blob([data], { type: 'video/mp4' });
+  } catch (err) {
+    if (signal?.aborted) throw new CancelError();
+    throw err;
+  } finally {
+    ffmpeg.off('log', onFfLog);
+    signal?.removeEventListener('abort', onAbort);
+    if (!signal?.aborted) {
+      // Limpieza siempre, también si hubo error (antes quedaba basura en la memoria de WASM).
+      const safe = async (fn) => { try { await fn(); } catch { /* noop */ } };
+      await safe(() => ffmpeg.deleteFile(outputName));
+      if (wmName) await safe(() => ffmpeg.deleteFile(wmName));
+      if (wroteInputToMem) await safe(() => ffmpeg.deleteFile(inputName));
+      if (mounted) {
+        await safe(() => ffmpeg.unmount(mountDir));
+        await safe(() => ffmpeg.deleteDir(mountDir));
+      }
+    }
+  }
 }

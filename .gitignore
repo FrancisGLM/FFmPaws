@@ -16,3 +16,6 @@ dist/
 
 # Windows
 Thumbs.db
+# Núcleos ffmpeg.wasm (se copian desde node_modules con scripts/copy-ffmpeg.js)
+public/ffmpeg/
+AGENTS.MD

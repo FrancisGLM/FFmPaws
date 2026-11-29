@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { UploadCloud, Film, ShieldCheck } from 'lucide-react';
-import { formatBytes } from '../services/ffmpegService';
+import { formatBytes, isVideoFile } from '../utils/files';
 
 export default function HeroDropzone({ currentFile, onFilesSelect, onChangeFile, onError }) {
   const fileInputRef = useRef(null);
@@ -19,7 +19,7 @@ export default function HeroDropzone({ currentFile, onFilesSelect, onChangeFile,
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
-    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('video/'));
+    const files = Array.from(e.dataTransfer.files).filter(isVideoFile);
     if (files.length > 0) {
       onFilesSelect(files);
     } else {
@@ -28,7 +28,7 @@ export default function HeroDropzone({ currentFile, onFilesSelect, onChangeFile,
   };
 
   const handleInputChange = (e) => {
-    const files = Array.from(e.target.files).filter((f) => f.type.startsWith('video/'));
+    const files = Array.from(e.target.files).filter(isVideoFile);
     if (files.length > 0) {
       onFilesSelect(files);
     }

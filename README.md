@@ -46,6 +46,30 @@ No uploads • No servers • No tracking • Just your browser.
 
 ---
 
+## Rendimiento
+
+FFmPaws usa dos motores y elige solo el mejor disponible:
+
+| Motor | Cuándo se usa | Velocidad |
+|-------|---------------|-----------|
+| **Rápido (WebCodecs)** | Navegadores con `VideoEncoder` (Chrome, Edge, Safari 16.4+) y un códec de entrada que el navegador pueda decodificar | Aceleración nativa/GPU del navegador |
+| **Respaldo (FFmpeg WASM)** | Si el rápido no puede con el archivo | x264 por software; multihilo si la página está *cross-origin isolated* |
+
+Si el motor rápido falla por cualquier motivo, la app cae sola al de respaldo.
+
+> **Deploy:** para el modo multihilo hacen falta las cabeceras `Cross-Origin-Opener-Policy: same-origin` y
+> `Cross-Origin-Embedder-Policy: require-corp` (ya incluidas en `vercel.json` y `vite.config.js`).
+
+## Desarrollo
+
+```bash
+npm install     # copia los núcleos de ffmpeg a public/ffmpeg (postinstall)
+npm run dev
+npm run build
+```
+
+---
+
 ## Privacy
 
 FFmPaws processes your videos entirely inside your browser.

@@ -3,7 +3,7 @@ import {
   Layers, UploadCloud, X, Film,
   CheckCircle2, Loader, AlertCircle,
 } from 'lucide-react';
-import { formatBytes } from '../services/ffmpegService';
+import { formatBytes, isVideoFile } from '../utils/files';
 
 export default function BulkQueue({
   files,
@@ -17,7 +17,7 @@ export default function BulkQueue({
   const inputRef = useRef(null);
 
   const handleInputChange = (e) => {
-    const fileList = Array.from(e.target.files).filter((f) => f.type.startsWith('video/'));
+    const fileList = Array.from(e.target.files).filter(isVideoFile);
     if (fileList.length > 0) onAddFiles(fileList);
     e.target.value = '';
   };

@@ -9,7 +9,9 @@ import WatermarkTool from './components/WatermarkTool';
 import BulkQueue from './components/BulkQueue';
 import LedgerProgress from './components/LedgerProgress';
 import ResultStats from './components/ResultStats';
-import { getFFmpeg, compressVideo } from './services/ffmpegService';
+import { compressVideo, webCodecsAvailable } from './services/compressor';
+import { getFFmpeg } from './services/ffmpegService';
+import { isVideoFile, stripExt } from './utils/files';
 import { AlertTriangle, Heart, Cpu, UploadCloud } from 'lucide-react';
 
 export default function App() {
@@ -23,7 +25,9 @@ export default function App() {
   const [activeTool, setActiveTool] = useState('compress');
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusText, setStatusText] = useState('');
-  const [progressPct, setProgressPct] = useState(0);
+  const [progress, setProgress] = useState({ pct: 0, etaSec: null, speed: 0 });
+  const [engineUsed, setEngineUsed] = useState(null);
+  const [videoDuration, setVideoDuration] = useState(0);
   const [logLines, setLogLines] = useState([]);
   const [errorMsg, setErrorMsg] = useState(null);
 
@@ -49,17 +53,47 @@ export default function App() {
   const workflowRef = useRef(null);
   const resultsRef = useRef(null);
   const fileInputRef = useRef(null);
+  const abortRef = useRef(null);
+  const compressedUrlRef = useRef(null);
+  const logBuf = useRef([]);
+  const logTimer = useRef(null);
 
-  // Pre-load FFmpeg in background when app opens
+  // Los logs de ffmpeg llegan a cientos por segundo: se agrupan para no re-renderizar en cada línea.
+  const pushLog = (msg) => {
+    logBuf.current.push(msg);
+    if (logTimer.current) return;
+    logTimer.current = setTimeout(() => {
+      const batch = logBuf.current;
+      logBuf.current = [];
+      logTimer.current = null;
+      setLogLines((prev) => [...prev, ...batch].slice(-60));
+    }, 300);
+  };
+  const resetLogs = () => {
+    logBuf.current = [];
+    setLogLines([]);
+  };
+  // Solo se re-renderiza cuando cambia el porcentaje entero.
+  const pushProgress = (p) => setProgress((prev) => (prev.pct === p.pct ? prev : p));
+
+  const clearResult = () => {
+    if (compressedUrlRef.current) {
+      URL.revokeObjectURL(compressedUrlRef.current);
+      compressedUrlRef.current = null;
+    }
+    setCompressedBlob(null);
+    setCompressedUrl(null);
+    setOutputResolution(null);
+  };
+
+  // Con WebCodecs no hace falta descargar nada (~32 MB de WASM solo se bajan si se necesitan).
   const initEngine = () => {
     setErrorMsg(null);
-    getFFmpeg(
-      (statusObj) => setEngineState(statusObj),
-      (log) => {
-        setLogLines((prev) => [...prev.slice(-60), log]);
-      },
-      (pct) => setProgressPct(pct)
-    ).catch((err) => {
+    if (webCodecsAvailable()) {
+      setEngineState({ status: 'ready', text: 'Motor rápido · aceleración del navegador', pct: 100 });
+      return;
+    }
+    getFFmpeg((statusObj) => setEngineState(statusObj)).catch((err) => {
       console.error('Failed to load engine:', err);
     });
   };
@@ -75,10 +109,10 @@ export default function App() {
     if (files.length === 1) {
       // Single file mode
       setCurrentFile(files[0]);
-      setCompressedBlob(null);
-      setCompressedUrl(null);
+      clearResult();
       setTrimStart(0);
       setTrimEnd(0);
+      setVideoDuration(0);
       setCropRect({ x: 0, y: 0, w: 100, h: 100 });
       setWatermark(null);
       if (activeTool === 'bulk') setActiveTool('compress');
@@ -96,11 +130,11 @@ export default function App() {
 
   const handleChangeFile = () => {
     setCurrentFile(null);
-    setCompressedBlob(null);
-    setCompressedUrl(null);
+    clearResult();
     setErrorMsg(null);
     setTrimStart(0);
     setTrimEnd(0);
+    setVideoDuration(0);
     setCropRect({ x: 0, y: 0, w: 100, h: 100 });
     setWatermark(null);
   };
@@ -110,79 +144,94 @@ export default function App() {
     if (!compressedBlob) return;
     const newFile = new File([compressedBlob], 'video-comprimido.mp4', { type: 'video/mp4' });
     setCurrentFile(newFile);
-    setCompressedBlob(null);
-    setCompressedUrl(null);
+    clearResult();
     setTrimStart(0);
     setTrimEnd(0);
+    setVideoDuration(0);
     setCropRect({ x: 0, y: 0, w: 100, h: 100 });
     setWatermark(null);
-    setLogLines([]);
-    setProgressPct(0);
+    resetLogs();
+    setProgress({ pct: 0, etaSec: null, speed: 0 });
     setErrorMsg(null);
     setTimeout(() => {
       workflowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 100);
   };
 
-  const buildExtras = () => {
+  const isTrimmed =
+    trimStart > 0.05 ||
+    (trimEnd > 0 && (videoDuration === 0 ? trimEnd !== trimStart : trimEnd < videoDuration - 0.05));
+  const isCropped = cropRect.x !== 0 || cropRect.y !== 0 || cropRect.w !== 100 || cropRect.h !== 100;
+
+  // `forBulk`: el recorte y el reencuadre de UN video no tienen sentido para otros; solo se
+  // reutiliza la marca de agua.
+  const buildExtras = (forBulk = false) => {
     const extras = {};
-    if (trimStart > 0 || (trimEnd > 0 && trimEnd !== 0)) {
+    if (!forBulk && isTrimmed) {
       extras.trimStart = trimStart;
       extras.trimEnd = trimEnd;
     }
-    if (cropRect.x !== 0 || cropRect.y !== 0 || cropRect.w !== 100 || cropRect.h !== 100) {
-      extras.cropRect = cropRect;
-    }
-    if (watermark) {
-      extras.watermark = watermark;
-    }
+    if (!forBulk && isCropped) extras.cropRect = cropRect;
+    if (watermark) extras.watermark = watermark;
     return extras;
   };
+
+  const handleCancel = () => abortRef.current?.abort();
 
   const handleStartCompress = async (settings) => {
     if (!currentFile) return;
 
     setErrorMsg(null);
     setIsProcessing(true);
-    setLogLines([]);
-    setProgressPct(0);
+    resetLogs();
+    setProgress({ pct: 0, etaSec: null, speed: 0 });
     setStatusText('Iniciando...');
+    const ac = new AbortController();
+    abortRef.current = ac;
 
     try {
-      const extras = buildExtras();
-      const blob = await compressVideo({
+      const { blob, engine } = await compressVideo({
         file: currentFile,
         settings,
-        extras,
-        onLog: (msg) => setLogLines((prev) => [...prev.slice(-60), msg]),
-        onProgress: (pct) => setProgressPct(pct),
-        onStatus: (st) => setStatusText(st),
+        extras: buildExtras(),
+        signal: ac.signal,
+        onLog: pushLog,
+        onProgress: pushProgress,
+        onStatus: setStatusText,
+        onEngine: setEngineState,
       });
 
-      if (compressedUrl) {
-        URL.revokeObjectURL(compressedUrl);
-      }
-
+      clearResult();
       const newUrl = URL.createObjectURL(blob);
+      compressedUrlRef.current = newUrl;
       setCompressedBlob(blob);
       setCompressedUrl(newUrl);
+      setEngineUsed(engine);
 
       const v = document.createElement('video');
-      v.src = newUrl;
+      v.preload = 'metadata';
       v.onloadedmetadata = () => {
         setOutputResolution(`${v.videoWidth}×${v.videoHeight}`);
+        v.removeAttribute('src');
+        v.load();
       };
+      v.src = newUrl;
 
       setTimeout(() => {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 150);
     } catch (err) {
-      console.error('Error durante la compresión:', err);
-      setErrorMsg(
-        `Hubo un inconveniente durante el procesamiento: ${err?.message || 'Error desconocido'
-        }. Intentá con un preset distinto o reduciendo las opciones.`
-      );
+      if (err?.name === 'CancelError') {
+        setStatusText('Compresión cancelada');
+      } else {
+        console.error('Error durante la compresión:', err);
+        setErrorMsg(
+          `Hubo un inconveniente durante el procesamiento: ${err?.message || 'Error desconocido'}. ` +
+          'Intentá con un preset distinto o reduciendo las opciones.'
+        );
+      }
     } finally {
+      abortRef.current = null;
       setIsProcessing(false);
     }
   };
@@ -195,41 +244,53 @@ export default function App() {
     setErrorMsg(null);
     const results = new Array(bulkFiles.length).fill(null);
     setBulkResults([...results]);
+    const ac = new AbortController();
+    abortRef.current = ac;
+    let cancelled = false;
 
     for (let i = 0; i < bulkFiles.length; i++) {
+      if (ac.signal.aborted) { cancelled = true; break; }
       setBulkCurrentIndex(i);
-      setLogLines([]);
-      setProgressPct(0);
+      resetLogs();
+      setProgress({ pct: 0, etaSec: null, speed: 0 });
       setStatusText(`Procesando ${i + 1} de ${bulkFiles.length}: ${bulkFiles[i].name}`);
 
       try {
-        const blob = await compressVideo({
+        const { blob } = await compressVideo({
           file: bulkFiles[i],
           settings,
-          extras: buildExtras(),
-          onLog: (msg) => setLogLines((prev) => [...prev.slice(-60), msg]),
-          onProgress: (pct) => setProgressPct(pct),
+          extras: buildExtras(true),
+          signal: ac.signal,
+          onLog: pushLog,
+          onProgress: pushProgress,
           onStatus: (st) => setStatusText(`[${i + 1}/${bulkFiles.length}] ${st}`),
+          onEngine: setEngineState,
         });
 
         const savingsPct = Math.max(0, Math.round((1 - blob.size / bulkFiles[i].size) * 100));
-        results[i] = { status: 'done', blob, savingsPct };
+        // No se guarda el blob en el estado (en lotes grandes agotaba la memoria).
+        results[i] = { status: 'done', savingsPct };
 
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = bulkFiles[i].name.replace(/\.[a-zA-Z0-9]+$/, '') + '-comprimido.mp4';
+        a.download = `${stripExt(bulkFiles[i].name)}-comprimido.mp4`;
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(url);
+        a.remove();
+        // Revocar enseguida cancelaba la descarga en algunos navegadores.
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
       } catch (err) {
+        if (err?.name === 'CancelError') { cancelled = true; break; }
         results[i] = { status: 'error', error: err.message };
       }
       setBulkResults([...results]);
     }
 
+    abortRef.current = null;
     setBulkCurrentIndex(-1);
     setIsProcessing(false);
-    setStatusText('¡Bulk completado!');
+    setStatusText(cancelled ? 'Lote cancelado' : '¡Bulk completado!');
   };
 
   const renderNoFilePrompt = () => (
@@ -241,8 +302,9 @@ export default function App() {
         multiple
         style={{ display: 'none' }}
         onChange={(e) => {
-          const files = Array.from(e.target.files).filter((f) => f.type.startsWith('video/'));
+          const files = Array.from(e.target.files).filter(isVideoFile);
           if (files.length > 0) handleFilesSelect(files);
+          e.target.value = '';
         }}
       />
       <div className="no-file-box" onClick={() => fileInputRef.current?.click()}>
@@ -291,6 +353,7 @@ export default function App() {
             trimStart={trimStart}
             trimEnd={trimEnd}
             onTrimChange={(start, end) => { setTrimStart(start); setTrimEnd(end); }}
+            onDuration={setVideoDuration}
           />
         );
       case 'crop':
@@ -314,14 +377,12 @@ export default function App() {
     }
   };
 
-  const hasExtras = (trimStart > 0 || trimEnd > 0)
-    || (cropRect.x !== 0 || cropRect.y !== 0 || cropRect.w !== 100 || cropRect.h !== 100)
-    || watermark !== null;
+  const hasExtras = isTrimmed || isCropped || watermark !== null;
 
   const getActiveTags = () => {
     const tags = [];
-    if (trimStart > 0 || (trimEnd > 0 && trimEnd !== trimStart)) tags.push('Recortado');
-    if (cropRect.x !== 0 || cropRect.y !== 0 || cropRect.w !== 100 || cropRect.h !== 100) tags.push('Reencuadrado');
+    if (isTrimmed) tags.push('Recortado');
+    if (isCropped) tags.push('Reencuadrado');
     if (watermark) tags.push('Marca de Agua');
     return tags;
   };
@@ -393,8 +454,12 @@ export default function App() {
             {(isProcessing || logLines.length > 0) && (
               <LedgerProgress
                 statusText={statusText}
-                progressPct={progressPct}
+                progressPct={progress.pct}
+                etaSec={progress.etaSec}
+                speed={progress.speed}
                 logLines={logLines}
+                isProcessing={isProcessing}
+                onCancel={handleCancel}
               />
             )}
           </div>
@@ -407,6 +472,7 @@ export default function App() {
               compressedBlob={compressedBlob}
               compressedUrl={compressedUrl}
               resolution={outputResolution}
+              engine={engineUsed}
               onReset={handleChangeFile}
               onUseCompressed={handleUseCompressed}
             />
@@ -416,7 +482,7 @@ export default function App() {
         <footer>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <Cpu className="w-4 h-4 text-violet-400" />
-            <span>FFmpeg WebAssembly (Core v0.12) · Sin servidor</span>
+            <span>WebCodecs + FFmpeg WebAssembly · Sin servidor</span>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -8,13 +8,43 @@ function formatTime(seconds) {
   return `${String(mins).padStart(2, '0')}:${secs.toFixed(1).padStart(4, '0')}`;
 }
 
+// Acepta "ss", "mm:ss" o "hh:mm:ss" (con decimales en los segundos). Devuelve NaN si no es válido.
 function parseTime(str) {
-  const parts = str.split(':');
-  if (parts.length !== 2) return 0;
-  return parseInt(parts[0], 10) * 60 + parseFloat(parts[1]);
+  const parts = String(str).trim().split(':');
+  if (parts.length < 1 || parts.length > 3 || parts.some((p) => p.trim() === '')) return NaN;
+  const nums = parts.map(Number);
+  if (nums.some((n) => !isFinite(n) || n < 0)) return NaN;
+  return nums.reduce((acc, n) => acc * 60 + n, 0);
 }
 
-export default function TrimTool({ file, trimStart, trimEnd, onTrimChange }) {
+// El input anterior reformateaba en cada tecla, por lo que era imposible escribir un tiempo.
+// Ahora se edita libremente y se valida/aplica al salir del campo o con Enter.
+function TimeInput({ value, onCommit }) {
+  const [draft, setDraft] = useState(null);
+  const commit = () => {
+    if (draft !== null) {
+      const t = parseTime(draft);
+      if (!isNaN(t)) onCommit(t);
+    }
+    setDraft(null);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={draft ?? formatTime(value)}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') setDraft(null);
+      }}
+    />
+  );
+}
+
+export default function TrimTool({ file, trimStart, trimEnd, onTrimChange, onDuration }) {
   const videoRef = useRef(null);
   const timelineRef = useRef(null);
   const [duration, setDuration] = useState(0);
@@ -35,6 +65,7 @@ export default function TrimTool({ file, trimStart, trimEnd, onTrimChange }) {
   const handleLoadedMetadata = () => {
     const dur = videoRef.current?.duration || 0;
     setDuration(dur);
+    onDuration?.(dur);
     if (trimEnd === 0) {
       onTrimChange(trimStart, dur);
     }
@@ -183,12 +214,11 @@ export default function TrimTool({ file, trimStart, trimEnd, onTrimChange }) {
       <div className="trim-inputs">
         <div className="trim-input-group">
           <label>Inicio</label>
-          <input
-            type="text"
-            value={formatTime(trimStart)}
-            onChange={(e) => {
-              const t = parseTime(e.target.value);
-              if (!isNaN(t)) onTrimChange(t, trimEnd);
+          <TimeInput
+            value={trimStart}
+            onCommit={(t) => {
+              const max = Math.max(0, (trimEnd || duration) - 0.1);
+              onTrimChange(Math.min(Math.max(0, t), max), trimEnd);
             }}
           />
         </div>
@@ -197,12 +227,11 @@ export default function TrimTool({ file, trimStart, trimEnd, onTrimChange }) {
         </div>
         <div className="trim-input-group">
           <label>Final</label>
-          <input
-            type="text"
-            value={formatTime(trimEnd)}
-            onChange={(e) => {
-              const t = parseTime(e.target.value);
-              if (!isNaN(t)) onTrimChange(trimStart, t);
+          <TimeInput
+            value={trimEnd}
+            onCommit={(t) => {
+              const max = duration || t;
+              onTrimChange(trimStart, Math.min(max, Math.max(t, trimStart + 0.1)));
             }}
           />
         </div>

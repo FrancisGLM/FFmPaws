@@ -36,7 +36,7 @@ export default function QualityPresets({ onStartCompress, isProcessing, disabled
   // Advanced settings state
   const [customCrf, setCustomCrf] = useState(21);
   const [customWidth, setCustomWidth] = useState(0);
-  const [presetSpeed, setPresetSpeed] = useState('veryfast');
+  const [presetSpeed, setPresetSpeed] = useState('superfast');
   const [targetFps, setTargetFps] = useState(0);
   const [audioBitrate, setAudioBitrate] = useState('128k');
   const [muteAudio, setMuteAudio] = useState(false);
@@ -57,7 +57,7 @@ export default function QualityPresets({ onStartCompress, isProcessing, disabled
       settings = {
         crf: selected.crf,
         width: selected.width,
-        presetSpeed: 'veryfast',
+        presetSpeed: 'superfast',
         fps: 0,
         audioBitrate: selected.audioBitrate,
         muteAudio: false,
@@ -126,14 +126,14 @@ export default function QualityPresets({ onStartCompress, isProcessing, disabled
           </div>
 
           <div className="adv-row">
-            <label>Velocidad de Encoder (Preset H.264):</label>
+            <label>Velocidad de Encoder (solo motor de respaldo FFmpeg):</label>
             <select
               value={presetSpeed}
               onChange={(e) => setPresetSpeed(e.target.value)}
             >
               <option value="ultrafast">Ultrafast (Más rápido, archivo más grande)</option>
-              <option value="superfast">Superfast</option>
-              <option value="veryfast">Veryfast (Balance recomendado)</option>
+              <option value="superfast">Superfast (Recomendado)</option>
+              <option value="veryfast">Veryfast</option>
               <option value="faster">Faster</option>
               <option value="fast">Fast</option>
               <option value="medium">Medium (Mayor compresión, procesa más lento)</option>

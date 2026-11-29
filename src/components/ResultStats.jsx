@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, RefreshCw, Sparkles, FileVideo, HardDrive, Percent, Maximize2, ArrowRight } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { formatBytes } from '../services/ffmpegService';
+import { formatBytes, stripExt } from '../utils/files';
 import VideoCompareViewer from './VideoCompareViewer';
 
 export default function ResultStats({
@@ -9,12 +9,26 @@ export default function ResultStats({
   compressedBlob,
   compressedUrl,
   resolution,
+  engine,
   onReset,
   onUseCompressed,
 }) {
   const originalSize = originalFile?.size || 0;
   const compressedSize = compressedBlob?.size || 0;
   const savingsPct = Math.max(0, Math.round((1 - compressedSize / originalSize) * 100));
+  const isLarger = originalSize > 0 && compressedSize >= originalSize;
+
+  // Crear y revocar el ObjectURL dentro de useEffect para que sobreviva al doble montaje de StrictMode.
+  const [originalUrl, setOriginalUrl] = useState(null);
+  useEffect(() => {
+    if (!originalFile) {
+      setOriginalUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(originalFile);
+    setOriginalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [originalFile]);
 
   useEffect(() => {
     // Trigger confetti on successful compression display
@@ -29,7 +43,7 @@ export default function ResultStats({
   }, []);
 
   const downloadFilename = originalFile
-    ? originalFile.name.replace(/\.[a-zA-Z0-9]+$/, '') + '-comprimido.mp4'
+    ? stripExt(originalFile.name) + '-comprimido.mp4'
     : 'video-comprimido.mp4';
 
   return (
@@ -38,6 +52,20 @@ export default function ResultStats({
         <Sparkles className="w-4 h-4 text-emerald-400" />
         Resultado de Compresión
       </div>
+
+      {isLarger && (
+        <div className="error-box" style={{ marginBottom: '12px' }}>
+          <span>
+            El resultado pesa igual o más que el original: el video ya estaba muy optimizado.
+            Probá el preset “Archivo Chico” o bajá la resolución.
+          </span>
+        </div>
+      )}
+      {engine && (
+        <div style={{ fontSize: '0.8em', color: 'var(--ink-muted)', marginBottom: '8px' }}>
+          Procesado con: {engine === 'fast' ? 'motor rápido (aceleración del navegador)' : 'FFmpeg WebAssembly'}
+        </div>
+      )}
 
       <div className="stats-grid">
         <div className="stat-card">
@@ -59,7 +87,7 @@ export default function ResultStats({
       </div>
 
       <VideoCompareViewer
-        originalUrl={URL.createObjectURL(originalFile)}
+        originalUrl={originalUrl}
         compressedUrl={compressedUrl}
       />
 
