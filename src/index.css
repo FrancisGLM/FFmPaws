@@ -656,6 +656,8 @@ select:focus {
   background: #000;
   border: 1px solid var(--border-soft);
   aspect-ratio: 16/9;
+  touch-action: none;
+  user-select: none;
 }
 .compare-container video {
   position: absolute;
@@ -1090,7 +1092,8 @@ footer {
   align-items: center;
   gap: 12px;
 }
-.no-file-box:hover {
+.no-file-box:hover,
+.no-file-box.drag {
   border-color: var(--violet-light);
   background: rgba(139, 92, 246, 0.08);
   transform: translateY(-2px);
@@ -1292,6 +1295,7 @@ footer {
   border: 2px solid var(--emerald);
   box-shadow: 0 0 0 9999px transparent;
   cursor: move;
+  touch-action: none;
 }
 .crop-grid-h, .crop-grid-v {
   position: absolute;
@@ -1299,19 +1303,6 @@ footer {
 }
 .crop-grid-h { left: 0; right: 0; height: 1px; }
 .crop-grid-v { top: 0; bottom: 0; width: 1px; }
-.crop-handle {
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  background: #fff;
-  border: 2px solid var(--emerald);
-  border-radius: 2px;
-  z-index: 5;
-}
-.crop-handle.nw { top: -7px; left: -7px; cursor: nw-resize; }
-.crop-handle.ne { top: -7px; right: -7px; cursor: ne-resize; }
-.crop-handle.sw { bottom: -7px; left: -7px; cursor: sw-resize; }
-.crop-handle.se { bottom: -7px; right: -7px; cursor: se-resize; }
 .crop-info {
   display: flex;
   align-items: center;
@@ -1448,6 +1439,7 @@ footer {
   cursor: move;
   pointer-events: all;
   user-select: none;
+  touch-action: none;
 }
 .wm-draggable img {
   width: 100%;
@@ -1680,7 +1672,13 @@ footer {
   .quality-grid { grid-template-columns: 1fr; }
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .file-name { max-width: 150px; }
+  .file-row { flex-wrap: wrap; justify-content: center; gap: 12px; }
   .download-row { flex-direction: column; }
+  .adv-row { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .adv-row select { width: 100%; }
+  .ledger-head { flex-wrap: wrap; gap: 8px; }
+  .trim-inputs { flex-wrap: wrap; }
+  .audio-source-group { flex-wrap: wrap; justify-content: center; }
   .workspace-layout { grid-template-columns: 1fr; }
   .sidebar {
     flex-direction: row;

@@ -49,12 +49,14 @@ export default function App() {
   const [bulkFiles, setBulkFiles] = useState([]);
   const [bulkResults, setBulkResults] = useState([]);
   const [bulkCurrentIndex, setBulkCurrentIndex] = useState(-1);
+  const [noFileDrag, setNoFileDrag] = useState(false);
 
   const workflowRef = useRef(null);
   const resultsRef = useRef(null);
   const fileInputRef = useRef(null);
   const abortRef = useRef(null);
   const compressedUrlRef = useRef(null);
+  const watermarkUrlRef = useRef(null);
   const logBuf = useRef([]);
   const logTimer = useRef(null);
 
@@ -70,11 +72,24 @@ export default function App() {
     }, 300);
   };
   const resetLogs = () => {
+    if (logTimer.current) {
+      clearTimeout(logTimer.current);
+      logTimer.current = null;
+    }
     logBuf.current = [];
     setLogLines([]);
   };
   // Solo se re-renderiza cuando cambia el porcentaje entero.
   const pushProgress = (p) => setProgress((prev) => (prev.pct === p.pct ? prev : p));
+
+  const updateWatermark = (next) => {
+    const nextUrl = next?.previewUrl || null;
+    if (watermarkUrlRef.current && watermarkUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(watermarkUrlRef.current);
+    }
+    watermarkUrlRef.current = nextUrl;
+    setWatermark(next);
+  };
 
   const clearResult = () => {
     if (compressedUrlRef.current) {
@@ -85,6 +100,12 @@ export default function App() {
     setCompressedUrl(null);
     setOutputResolution(null);
   };
+
+  useEffect(() => () => {
+    if (logTimer.current) clearTimeout(logTimer.current);
+    if (compressedUrlRef.current) URL.revokeObjectURL(compressedUrlRef.current);
+    if (watermarkUrlRef.current) URL.revokeObjectURL(watermarkUrlRef.current);
+  }, []);
 
   // Con WebCodecs no hace falta descargar nada (~32 MB de WASM solo se bajan si se necesitan).
   const initEngine = () => {
@@ -114,7 +135,7 @@ export default function App() {
       setTrimEnd(0);
       setVideoDuration(0);
       setCropRect({ x: 0, y: 0, w: 100, h: 100 });
-      setWatermark(null);
+      updateWatermark(null);
       if (activeTool === 'bulk') setActiveTool('compress');
     } else {
       // Multiple files -> Bulk mode
@@ -136,7 +157,7 @@ export default function App() {
     setTrimEnd(0);
     setVideoDuration(0);
     setCropRect({ x: 0, y: 0, w: 100, h: 100 });
-    setWatermark(null);
+    updateWatermark(null);
   };
 
   // Use compressed video as new input
@@ -149,7 +170,7 @@ export default function App() {
     setTrimEnd(0);
     setVideoDuration(0);
     setCropRect({ x: 0, y: 0, w: 100, h: 100 });
-    setWatermark(null);
+    updateWatermark(null);
     resetLogs();
     setProgress({ pct: 0, etaSec: null, speed: 0 });
     setErrorMsg(null);
@@ -210,11 +231,19 @@ export default function App() {
 
       const v = document.createElement('video');
       v.preload = 'metadata';
-      v.onloadedmetadata = () => {
-        setOutputResolution(`${v.videoWidth}×${v.videoHeight}`);
+      const cleanupMeta = () => {
+        v.onloadedmetadata = null;
+        v.onerror = null;
         v.removeAttribute('src');
         v.load();
       };
+      v.onloadedmetadata = () => {
+        if (compressedUrlRef.current === newUrl && v.videoWidth && v.videoHeight) {
+          setOutputResolution(`${v.videoWidth}×${v.videoHeight}`);
+        }
+        cleanupMeta();
+      };
+      v.onerror = cleanupMeta;
       v.src = newUrl;
 
       setTimeout(() => {
@@ -267,7 +296,9 @@ export default function App() {
           onEngine: setEngineState,
         });
 
-        const savingsPct = Math.max(0, Math.round((1 - blob.size / bulkFiles[i].size) * 100));
+        const savingsPct = bulkFiles[i].size > 0
+          ? Math.max(0, Math.round((1 - blob.size / bulkFiles[i].size) * 100))
+          : 0;
         // No se guarda el blob en el estado (en lotes grandes agotaba la memoria).
         results[i] = { status: 'done', savingsPct };
 
@@ -307,7 +338,22 @@ export default function App() {
           e.target.value = '';
         }}
       />
-      <div className="no-file-box" onClick={() => fileInputRef.current?.click()}>
+      <div
+        className={`no-file-box ${noFileDrag ? 'drag' : ''}`}
+        onClick={() => fileInputRef.current?.click()}
+        onDragOver={(e) => { e.preventDefault(); setNoFileDrag(true); }}
+        onDragLeave={(e) => { e.preventDefault(); setNoFileDrag(false); }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setNoFileDrag(false);
+          const files = Array.from(e.dataTransfer.files).filter(isVideoFile);
+          if (files.length > 0) {
+            handleFilesSelect(files);
+          } else {
+            setErrorMsg('No se encontraron videos válidos (usá MP4, MOV, WEBM, AVI o MKV).');
+          }
+        }}
+      >
         <UploadCloud className="w-10 h-10 text-violet-400" />
         <h3>Seleccioná un video para comenzar</h3>
         <p>Hacé clic acá o arrastrá un archivo para usar esta herramienta</p>
@@ -369,7 +415,7 @@ export default function App() {
           <WatermarkTool
             file={currentFile}
             watermark={watermark}
-            onWatermarkChange={setWatermark}
+            onWatermarkChange={updateWatermark}
           />
         );
       default:
@@ -468,6 +514,7 @@ export default function App() {
         {compressedBlob && compressedUrl && (
           <div ref={resultsRef}>
             <ResultStats
+              key={compressedUrl}
               originalFile={currentFile}
               compressedBlob={compressedBlob}
               compressedUrl={compressedUrl}

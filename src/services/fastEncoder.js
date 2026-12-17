@@ -5,7 +5,7 @@
  * Si algo no está soportado (codec de entrada, falta de VideoEncoder, etc.) lanza
  * FastUnsupportedError y el orquestador cae automáticamente al motor ffmpeg.wasm.
  */
-import { CancelError, getExt } from '../utils/files';
+import { CancelError } from '../utils/files';
 
 export class FastUnsupportedError extends Error {
   constructor(msg) {
@@ -59,8 +59,10 @@ export async function fastCompress({ file, settings, extras, probe, onStatus, on
     const totalDuration = probe?.duration || (await input.computeDuration());
 
     // ---- Trim ----
-    const t0 = Math.max(0, extras?.trimStart || 0);
-    const t1 = extras?.trimEnd > 0 ? Math.min(extras.trimEnd, totalDuration || Infinity) : 0;
+    const rawT0 = Math.max(0, extras?.trimStart || 0);
+    const t0 = totalDuration ? Math.min(rawT0, Math.max(0, totalDuration - 0.1)) : rawT0;
+    const rawT1 = extras?.trimEnd > 0 ? Math.min(extras.trimEnd, totalDuration || Infinity) : 0;
+    const t1 = rawT1 > t0 + 0.05 ? rawT1 : 0;
     const hasTrim = t0 > 0.05 || (t1 > 0 && totalDuration && t1 < totalDuration - 0.05);
     const outDuration = hasTrim ? Math.max(0.1, (t1 || totalDuration) - t0) : totalDuration;
 
@@ -128,8 +130,16 @@ export async function fastCompress({ file, settings, extras, probe, onStatus, on
     const wm = extras?.watermark;
     if (wm?.file) {
       bitmap = await createImageBitmap(wm.file);
-      const canvas = new OffscreenCanvas(outW, outH);
+      let canvas;
+      if (typeof OffscreenCanvas !== 'undefined') {
+        canvas = new OffscreenCanvas(outW, outH);
+      } else {
+        canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+      }
       const ctx = canvas.getContext('2d');
+      if (!ctx) throw new FastUnsupportedError('No se pudo crear contexto 2D para marca de agua');
       const wmW = Math.max(2, Math.round((outW * wm.scale) / 100));
       const wmH = Math.max(2, Math.round((wmW * bitmap.height) / bitmap.width));
       const wmX = Math.max(0, Math.min(Math.round((outW * wm.x) / 100), outW - wmW));
@@ -182,12 +192,13 @@ export async function fastCompress({ file, settings, extras, probe, onStatus, on
 
     const started = performance.now();
     conversion.onProgress = (p) => {
-      const pct = Math.min(99, Math.round(p * 100));
+      const clamped = Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
+      const pct = Math.min(99, Math.round(clamped * 100));
       const elapsed = (performance.now() - started) / 1000;
-      const speed = outDuration ? (p * outDuration) / Math.max(elapsed, 0.001) : 0;
+      const speed = outDuration ? (clamped * outDuration) / Math.max(elapsed, 0.001) : 0;
       onProgress?.({
         pct,
-        etaSec: p > 0.02 ? (elapsed / p) * (1 - p) : null,
+        etaSec: clamped > 0.02 ? (elapsed / clamped) * (1 - clamped) : null,
         speed,
       });
     };

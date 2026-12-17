@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sliders, ChevronDown, ChevronRight, Zap, Play } from 'lucide-react';
+import { Sliders, Zap, Play } from 'lucide-react';
 
 const PRESETS = [
   {
@@ -80,6 +80,10 @@ export default function QualityPresets({ onStartCompress, isProcessing, disabled
             className={`quality-opt ${activePreset === p.id && !showAdvanced ? 'active' : ''}`}
             onClick={() => {
               setActivePreset(p.id);
+              setCustomCrf(p.crf);
+              setCustomWidth(p.width);
+              setAudioBitrate(p.audioBitrate);
+              if (showAdvanced) setShowAdvanced(false);
             }}
           >
             {p.badge && <span className="badge">{p.badge}</span>}

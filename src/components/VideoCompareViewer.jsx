@@ -59,50 +59,63 @@ export default function VideoCompareViewer({ originalUrl, compressedUrl }) {
     if (vidAfterRef.current) vidAfterRef.current.currentTime = 0;
   };
 
-  // Drag handler for interactive handle on video
-  const handleMouseMove = useCallback((e) => {
+  // Reset play state if video sources change
+  useEffect(() => {
+    setIsPlaying(false);
+    setSliderPct(50);
+  }, [originalUrl, compressedUrl]);
+
+  const updateSliderFromEvent = useCallback((e) => {
     if (!compareBoxRef.current) return;
     const rect = compareBoxRef.current.getBoundingClientRect();
-    let pct = ((e.clientX - rect.left) / rect.width) * 100;
+    if (!rect.width) return;
+    const clientX = e.touches && e.touches.length > 0 ? e.touches[0].clientX : e.clientX;
+    let pct = ((clientX - rect.left) / rect.width) * 100;
     pct = Math.min(100, Math.max(0, pct));
     setSliderPct(pct);
   }, []);
 
-  const handleMouseUp = useCallback(() => {
+  // Drag handler for interactive handle on video
+  const handlePointerMove = useCallback((e) => {
+    if (e.type === 'touchmove' && e.cancelable) {
+      e.preventDefault();
+    }
+    updateSliderFromEvent(e);
+  }, [updateSliderFromEvent]);
+
+  const handlePointerUp = useCallback(() => {
     setIsDragging(false);
   }, []);
 
+  const handlePointerDown = useCallback((e) => {
+    setIsDragging(true);
+    updateSliderFromEvent(e);
+  }, [updateSliderFromEvent]);
+
   useEffect(() => {
     if (isDragging) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
+      window.addEventListener('mousemove', handlePointerMove);
+      window.addEventListener('mouseup', handlePointerUp);
+      window.addEventListener('touchmove', handlePointerMove, { passive: false });
+      window.addEventListener('touchend', handlePointerUp);
+      window.addEventListener('touchcancel', handlePointerUp);
     }
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('mousemove', handlePointerMove);
+      window.removeEventListener('mouseup', handlePointerUp);
+      window.removeEventListener('touchmove', handlePointerMove);
+      window.removeEventListener('touchend', handlePointerUp);
+      window.removeEventListener('touchcancel', handlePointerUp);
     };
-  }, [isDragging, handleMouseMove, handleMouseUp]);
-
-  const cycleAudioSource = () => {
-    setAudioSource((prev) => {
-      if (prev === 'compressed') return 'original';
-      if (prev === 'original') return 'muted';
-      return 'compressed';
-    });
-  };
-
-  const audioLabel = {
-    compressed: 'Audio: Comprimido',
-    original: 'Audio: Original',
-    muted: 'Audio: Silenciado',
-  };
+  }, [isDragging, handlePointerMove, handlePointerUp]);
 
   return (
     <div>
       <div
         className="compare-container"
         ref={compareBoxRef}
-        onMouseDown={() => setIsDragging(true)}
+        onMouseDown={handlePointerDown}
+        onTouchStart={handlePointerDown}
       >
         <video
           ref={vidBeforeRef}
