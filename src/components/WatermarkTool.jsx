@@ -5,6 +5,7 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
   const imgInputRef = useRef(null);
+  const wmBoxRef = useRef(null);
   const [videoUrl, setVideoUrl] = useState(null);
   const [displayDims, setDisplayDims] = useState({ w: 0, h: 0 });
   const [dragging, setDragging] = useState(false);
@@ -18,6 +19,8 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
       setVideoUrl(url);
       return () => URL.revokeObjectURL(url);
     }
+    setVideoUrl(null);
+    setDisplayDims({ w: 0, h: 0 });
     return undefined;
   }, [file]);
 
@@ -51,7 +54,8 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
   }, [updateDisplayDims]);
 
   const handleImageUpload = (e) => {
-    const imgFile = e.target.files[0];
+    const imgFile = e.target.files?.[0];
+    e.target.value = '';
     if (!imgFile) return;
     const url = URL.createObjectURL(imgFile);
     onWatermarkChange({
@@ -65,18 +69,26 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
   };
 
   const removeWatermark = () => {
-    if (watermark?.previewUrl) URL.revokeObjectURL(watermark.previewUrl);
     onWatermarkChange(null);
   };
 
-  const handleWatermarkMouseDown = (e) => {
-    e.preventDefault();
-    if (!containerRef.current || !displayDims.w) return;
+  const getPointerCoords = (e) => {
+    const touch = e.touches && e.touches.length > 0 ? e.touches[0] : null;
+    return {
+      clientX: touch ? touch.clientX : e.clientX,
+      clientY: touch ? touch.clientY : e.clientY,
+    };
+  };
+
+  const handleWatermarkPointerDown = (e) => {
+    if (e.cancelable) e.preventDefault();
+    if (!containerRef.current || !displayDims.w || !watermark) return;
     const containerRect = containerRef.current.getBoundingClientRect();
+    const { clientX, clientY } = getPointerCoords(e);
     const offsetX = (containerRect.width - displayDims.w) / 2;
     const offsetY = (containerRect.height - displayDims.h) / 2;
-    const px = ((e.clientX - containerRect.left - offsetX) / displayDims.w) * 100;
-    const py = ((e.clientY - containerRect.top - offsetY) / displayDims.h) * 100;
+    const px = ((clientX - containerRect.left - offsetX) / displayDims.w) * 100;
+    const py = ((clientY - containerRect.top - offsetY) / displayDims.h) * 100;
     setDragOffset({ x: px - watermark.x, y: py - watermark.y });
     setDragging(true);
   };
@@ -84,24 +96,37 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
   useEffect(() => {
     if (!dragging || !watermark) return;
     const handleMove = (e) => {
-      if (!containerRef.current || !displayDims.w) return;
+      if (e.type === 'touchmove' && e.cancelable) {
+        e.preventDefault();
+      }
+      if (!containerRef.current || !displayDims.w || !displayDims.h) return;
       const containerRect = containerRef.current.getBoundingClientRect();
+      const { clientX, clientY } = getPointerCoords(e);
       const offsetX = (containerRect.width - displayDims.w) / 2;
       const offsetY = (containerRect.height - displayDims.h) / 2;
-      let px = ((e.clientX - containerRect.left - offsetX) / displayDims.w) * 100;
-      let py = ((e.clientY - containerRect.top - offsetY) / displayDims.h) * 100;
+      const px = ((clientX - containerRect.left - offsetX) / displayDims.w) * 100;
+      const py = ((clientY - containerRect.top - offsetY) / displayDims.h) * 100;
+      const wmHeightPct = wmBoxRef.current
+        ? Math.min(100, (wmBoxRef.current.offsetHeight / displayDims.h) * 100)
+        : watermark.scale;
       let nx = px - dragOffset.x;
       let ny = py - dragOffset.y;
       nx = Math.max(0, Math.min(100 - watermark.scale, nx));
-      ny = Math.max(0, Math.min(100 - watermark.scale, ny));
+      ny = Math.max(0, Math.min(100 - wmHeightPct, ny));
       onWatermarkChange({ ...watermark, x: nx, y: ny });
     };
     const handleUp = () => setDragging(false);
     window.addEventListener('mousemove', handleMove);
     window.addEventListener('mouseup', handleUp);
+    window.addEventListener('touchmove', handleMove, { passive: false });
+    window.addEventListener('touchend', handleUp);
+    window.addEventListener('touchcancel', handleUp);
     return () => {
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
+      window.removeEventListener('touchmove', handleMove);
+      window.removeEventListener('touchend', handleUp);
+      window.removeEventListener('touchcancel', handleUp);
     };
   }, [dragging, dragOffset, watermark, displayDims, onWatermarkChange]);
 
@@ -185,6 +210,7 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
               }}
             >
               <div
+                ref={wmBoxRef}
                 className="wm-draggable"
                 style={{
                   left: `${watermark.x}%`,
@@ -192,7 +218,8 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
                   width: `${watermark.scale}%`,
                   opacity: watermark.opacity,
                 }}
-                onMouseDown={handleWatermarkMouseDown}
+                onMouseDown={handleWatermarkPointerDown}
+                onTouchStart={handleWatermarkPointerDown}
               >
                 <img src={watermark.previewUrl} alt="Watermark" draggable={false} />
                 <div className="wm-drag-hint">
