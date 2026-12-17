@@ -15,10 +15,11 @@ export const getExt = (name = '', fallback = '.mp4') => {
 export const stripExt = (name = '') => name.replace(/\.[a-zA-Z0-9]+$/, '');
 
 export const formatBytes = (bytes) => {
-  if (!bytes || bytes <= 0) return '0 B';
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB';
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MB';
-  return (bytes / 1024).toFixed(0) + ' KB';
+  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return Math.round(bytes) + ' B';
 };
 
 export const formatDuration = (sec) => {
@@ -36,16 +37,29 @@ export function probeVideo(file) {
     const url = URL.createObjectURL(file);
     const v = document.createElement('video');
     v.preload = 'metadata';
+    let settled = false;
+    let timer = null;
+
     const done = (info) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      v.onloadedmetadata = null;
+      v.onerror = null;
       URL.revokeObjectURL(url);
       v.removeAttribute('src');
       v.load();
       resolve(info);
     };
+
     v.onloadedmetadata = () =>
-      done({ duration: v.duration || 0, width: v.videoWidth || 0, height: v.videoHeight || 0 });
+      done({
+        duration: Number.isFinite(v.duration) ? v.duration : 0,
+        width: v.videoWidth || 0,
+        height: v.videoHeight || 0,
+      });
     v.onerror = () => done({ duration: 0, width: 0, height: 0 });
-    setTimeout(() => done({ duration: 0, width: 0, height: 0 }), 8000);
+    timer = setTimeout(() => done({ duration: 0, width: 0, height: 0 }), 8000);
     v.src = url;
   });
 }
