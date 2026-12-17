@@ -12,9 +12,9 @@
  */
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile, toBlobURL } from '@ffmpeg/util';
-import { CancelError, getExt } from '../utils/files';
+import { CancelError, getExt } from '../utils/files.js';
 
-export { formatBytes } from '../utils/files';
+export { formatBytes } from '../utils/files.js';
 
 let instance = null; // { ffmpeg, threaded }
 let loadPromise = null;
