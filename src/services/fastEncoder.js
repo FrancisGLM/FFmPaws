@@ -5,7 +5,7 @@
  * Si algo no está soportado (codec de entrada, falta de VideoEncoder, etc.) lanza
  * FastUnsupportedError y el orquestador cae automáticamente al motor ffmpeg.wasm.
  */
-import { CancelError } from '../utils/files';
+import { CancelError, calculateTargetBitrate } from '../utils/files.js';
 
 export class FastUnsupportedError extends Error {
   constructor(msg) {
@@ -79,11 +79,24 @@ export async function fastCompress({ file, settings, extras, probe, onStatus, on
       crop = { left, top, width: cropW, height: cropH };
     }
 
+    // ---- Target MB (calculado antes de escalar para aplicar autoescala si width === 0) ----
+    const target = settings.targetSizeMB > 0 && outDuration > 0
+      ? calculateTargetBitrate({
+          targetSizeMB: settings.targetSizeMB,
+          durationSec: outDuration,
+          audioBitrate: settings.audioBitrate,
+          muteAudio: settings.muteAudio,
+          sourceFileSizeBytes: file.size,
+          sourceDurationSec: totalDuration,
+        })
+      : null;
+
     // ---- Escala ----
+    const effectiveMaxWidth = settings.width > 0 ? settings.width : (target?.suggestedWidth || 0);
     let outW = cropW;
     let outH = cropH;
-    if (settings.width > 0 && cropW > settings.width) {
-      outW = even(settings.width);
+    if (effectiveMaxWidth > 0 && cropW > effectiveMaxWidth) {
+      outW = even(effectiveMaxWidth);
       outH = even((cropH * outW) / cropW);
     } else {
       outW = even(cropW);
@@ -103,17 +116,26 @@ export async function fastCompress({ file, settings, extras, probe, onStatus, on
 
     const outFps = settings.fps > 0 ? Math.min(settings.fps, srcFps) : Math.min(srcFps, 60);
     const wantAudio = !settings.muteAudio;
-    const audioBps = wantAudio ? parseKbps(settings.audioBitrate) : 0;
+    const audioBps = wantAudio ? (target ? target.audioBps : parseKbps(settings.audioBitrate)) : 0;
 
-    let videoBitrate = outW * outH * outFps * bitsPerPixel(settings.crf);
-    // Nunca generar un archivo más pesado que el original: tope al 85% del bitrate de origen
-    // (ajustado por la proporción de píxeles si se achicó la imagen).
-    if (srcVideoBitrate) {
-      const pixelRatio = (outW * outH) / (srcW * srcH);
-      const cap = srcVideoBitrate * 0.85 * Math.max(pixelRatio, 0.35);
-      videoBitrate = Math.min(videoBitrate, cap);
+    let videoBitrate;
+    if (target) {
+      videoBitrate = target.videoBps;
+      if (srcVideoBitrate) {
+        videoBitrate = Math.min(videoBitrate, srcVideoBitrate * 0.95);
+      }
+      videoBitrate = Math.round(Math.max(100_000, videoBitrate));
+    } else {
+      videoBitrate = outW * outH * outFps * bitsPerPixel(settings.crf);
+      // Nunca generar un archivo más pesado que el original: tope al 85% del bitrate de origen
+      // (ajustado por la proporción de píxeles si se achicó la imagen).
+      if (srcVideoBitrate) {
+        const pixelRatio = (outW * outH) / (srcW * srcH);
+        const cap = srcVideoBitrate * 0.85 * Math.max(pixelRatio, 0.35);
+        videoBitrate = Math.min(videoBitrate, cap);
+      }
+      videoBitrate = Math.round(Math.max(150_000, videoBitrate));
     }
-    videoBitrate = Math.round(Math.max(150_000, videoBitrate));
 
     const canAvc = await canEncodeVideo('avc', { width: outW, height: outH, bitrate: videoBitrate });
     if (!canAvc) throw new FastUnsupportedError('El navegador no puede codificar H.264 a esta resolución');
@@ -122,7 +144,9 @@ export async function fastCompress({ file, settings, extras, probe, onStatus, on
 
     onLog?.(
       `[rápido] ${srcW}x${srcH} → ${outW}x${outH} @${outFps.toFixed(0)}fps · ` +
-      `video ${(videoBitrate / 1e6).toFixed(2)} Mbps · audio ${wantAudio ? (aacOk ? 'AAC' : 'original/auto') : 'sin audio'}`
+      `video ${(videoBitrate / 1e6).toFixed(2)} Mbps` +
+      (target ? ` (objetivo ${settings.targetSizeMB} MB)` : '') +
+      ` · audio ${wantAudio ? (aacOk ? 'AAC' : 'original/auto') : 'sin audio'}`
     );
 
     // ---- Marca de agua (se dibuja sobre el frame ya recortado/escalado) ----

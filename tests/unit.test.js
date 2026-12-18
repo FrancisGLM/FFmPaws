@@ -202,3 +202,21 @@ test('calculateTargetBitrate caps videoBps at 95% of source video bitrate when t
   assert.ok(res.videoBps <= 420_000 && res.videoBps >= 390_000);
   assert.equal(res.suggestedWidth, 640);
 });
+
+test('buildArgs emits constrained VBV bitrate flags instead of -crf when targetVideoBps is set', () => {
+  const args = buildArgs({
+    inputPath: '/in/input.mp4',
+    outputName: 'out.mp4',
+    watermarkName: null,
+    settings: { crf: 24, width: 1280, presetSpeed: 'superfast', fps: 0, audioBitrate: '96k', muteAudio: false },
+    extras: {},
+    threads: 2,
+    targetVideoBps: 1_000_000,
+  });
+
+  assert.equal(args.includes('-crf'), false);
+  assert.equal(args[args.indexOf('-b:v') + 1], '1000k');
+  assert.equal(args[args.indexOf('-maxrate') + 1], '1150k');
+  assert.equal(args[args.indexOf('-bufsize') + 1], '2000k');
+  assert.equal(args[args.indexOf('-b:a') + 1], '96k');
+});
