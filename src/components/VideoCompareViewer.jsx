@@ -270,15 +270,15 @@ export default function VideoCompareViewer({ originalUrl, compressedUrl }) {
 
       <div className="compare-controls">
         <button type="button" className="icon-btn" onClick={togglePlay} title="Espacio para reproducir o pausar">
-          {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
+          {isPlaying ? <Pause size={16} /> : <Play size={16} fill="currentColor" />}
           {isPlaying ? 'Pausar' : 'Reproducir'}
         </button>
         <button type="button" className="icon-btn" onClick={handleRestart}>
-          <RotateCcw className="w-4 h-4" />
+          <RotateCcw size={16} />
           Reiniciar
         </button>
         <button type="button" className="icon-btn" onClick={handleCaptureFrame} title="Guardar fotograma actual como PNG">
-          <Camera className="w-4 h-4" />
+          <Camera size={16} />
           Capturar frame
         </button>
       </div>

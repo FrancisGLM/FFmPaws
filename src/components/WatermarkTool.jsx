@@ -217,7 +217,7 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
           className={`wm-mode-tab ${mode === 'image' ? 'active' : ''}`}
           onClick={() => setMode('image')}
         >
-          <Image className="w-3.5 h-3.5" />
+          <Image size={15} />
           Imagen
         </button>
         <button
@@ -225,7 +225,7 @@ export default function WatermarkTool({ file, watermark, onWatermarkChange }) {
           className={`wm-mode-tab ${mode === 'text' ? 'active' : ''}`}
           onClick={() => setMode('text')}
         >
-          <Type className="w-3.5 h-3.5" />
+          <Type size={15} />
           Texto
         </button>
       </div>

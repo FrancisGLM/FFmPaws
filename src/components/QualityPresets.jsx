@@ -1,7 +1,23 @@
 import React, { useState } from 'react';
-import { Sliders, Zap, Play, Target, X } from 'lucide-react';
+import { Sliders, Zap, Play, Target, X, Mail } from 'lucide-react';
 import { calculateTargetBitrate } from '../utils/files';
 import { webCodecsAvailable } from '../services/compressor';
+
+function DiscordIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+    </svg>
+  );
+}
+
+function WhatsAppIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12.031 2C6.506 2 2.01 6.495 2.01 12.02c0 1.766.462 3.49 1.34 5.01L2 22l5.107-1.339a9.975 9.975 0 0 0 4.924 1.298h.004c5.524 0 10.02-4.496 10.02-10.02C22.055 6.495 17.556 2 12.031 2zm5.826 14.185c-.246.693-1.44 1.326-1.994 1.404-.508.075-1.168.107-1.884-.122-.436-.139-.996-.324-1.714-.635-3.016-1.303-4.985-4.35-5.136-4.551-.15-.202-1.227-1.633-1.227-3.115 0-1.482.776-2.21 1.052-2.512.275-.302.601-.378.801-.378.2 0 .401.002.576.01.185.009.433-.07.677.516.25.603.852 2.085.927 2.236.075.151.125.327.025.528-.1.201-.15.327-.301.503-.15.176-.316.393-.451.528-.15.15-.307.314-.132.616.176.302.78 1.287 1.675 2.085 1.151 1.026 2.121 1.344 2.422 1.495.301.151.477.126.652-.076.176-.201.752-.88.953-1.182.2-.302.401-.252.677-.151.275.1 1.754.828 2.055.979.301.15.501.226.576.352.075.126.075.73-.171 1.422z" />
+    </svg>
+  );
+}
 
 const PRESETS = [
   {
@@ -32,9 +48,9 @@ const PRESETS = [
 ];
 
 const TARGET_PRESETS = [
-  { label: 'Discord 10 MB', mb: 10 },
-  { label: 'WhatsApp 16 MB', mb: 16 },
-  { label: 'Email 25 MB', mb: 25 },
+  { id: 'discord', name: 'Discord', mb: 10, accent: '#818cf8', icon: DiscordIcon },
+  { id: 'whatsapp', name: 'WhatsApp', mb: 16, accent: '#34d399', icon: WhatsAppIcon },
+  { id: 'email', name: 'Email', mb: 25, accent: '#c4b5fd', icon: Mail },
 ];
 
 export const DEFAULT_COMPRESSION_CONFIG = {
@@ -105,18 +121,6 @@ export default function QualityPresets({
     }
   };
 
-  const handleCustomTargetChange = (e) => {
-    const raw = e.target.value;
-    if (raw === '') {
-      patch({ targetSizeMB: null });
-      return;
-    }
-    const val = Math.min(4000, Math.max(1, parseFloat(raw)));
-    if (Number.isFinite(val)) {
-      patch({ targetSizeMB: val });
-    }
-  };
-
   const handleRun = () => {
     const settings = {
       crf: config.customCrf,
@@ -134,7 +138,7 @@ export default function QualityPresets({
   return (
     <section className="panel workflow">
       <div className="section-label">
-        <Zap className="w-4 h-4 text-violet-400" />
+        <Zap size={16} style={{ color: 'var(--violet-light)' }} />
         Configuración de Compresión
       </div>
 
@@ -154,45 +158,40 @@ export default function QualityPresets({
 
       <div className="target-size-bar">
         <div className="target-size-header">
-          <Target className="w-3.5 h-3.5" style={{ color: 'var(--emerald)' }} />
-          <span>Tamaño objetivo (opcional):</span>
+          <Target size={15} style={{ color: 'var(--emerald)', flexShrink: 0 }} />
+          <span>Tamaño objetivo (opcional)</span>
           {hasTarget && (
             <button
               type="button"
               className="target-clear-btn"
               onClick={() => patch({ targetSizeMB: null })}
             >
-              <X className="w-3 h-3" />
+              <X size={13} />
               Quitar
             </button>
           )}
         </div>
 
         <div className="target-size-pills">
-          {TARGET_PRESETS.map((tp) => (
-            <button
-              key={tp.mb}
-              type="button"
-              className={`target-pill ${config.targetSizeMB === tp.mb ? 'active' : ''}`}
-              onClick={() => handleSelectTargetMB(tp.mb)}
-            >
-              {tp.label}
-            </button>
-          ))}
-          <div className="target-custom-wrap">
-            <input
-              type="number"
-              className="target-custom-input"
-              min="1"
-              max="4000"
-              step="1"
-              placeholder="Otro"
-              aria-label="Tamaño objetivo personalizado en MB"
-              value={hasTarget ? config.targetSizeMB : ''}
-              onChange={handleCustomTargetChange}
-            />
-            <span className="target-custom-unit">MB</span>
-          </div>
+          {TARGET_PRESETS.map((tp) => {
+            const Icon = tp.icon;
+            return (
+              <button
+                key={tp.id}
+                type="button"
+                className={`target-pill ${config.targetSizeMB === tp.mb ? 'active' : ''}`}
+                onClick={() => handleSelectTargetMB(tp.mb)}
+              >
+                <span className="target-pill-left">
+                  <span className="target-pill-icon" style={{ color: tp.accent }}>
+                    <Icon size={16} />
+                  </span>
+                  <span className="target-pill-name">{tp.name}</span>
+                </span>
+                <span className="target-pill-mb">{tp.mb} MB</span>
+              </button>
+            );
+          })}
         </div>
 
         {hasTarget && isBulk && (
@@ -232,7 +231,7 @@ export default function QualityPresets({
         className="advanced-toggle"
         onClick={() => setShowAdvanced(!showAdvanced)}
       >
-        <Sliders className="w-3.5 h-3.5 text-violet-400" />
+        <Sliders size={15} style={{ color: 'var(--violet-light)', flexShrink: 0 }} />
         {showAdvanced ? '▾ Ocultar ajustes avanzados' : '▸ Controles avanzados (CRF, motor, resolución, audio)'}
       </div>
 
@@ -350,7 +349,7 @@ export default function QualityPresets({
         onClick={handleRun}
         disabled={isProcessing || isEngineBlocked}
       >
-        <Play className="w-5 h-5 fill-current" />
+        <Play size={18} fill="currentColor" />
         {isProcessing ? 'Comprimiendo video...' : (buttonLabel || 'Comprimir Video Ahora')}
       </button>
     </section>
