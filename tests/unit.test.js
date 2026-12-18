@@ -10,6 +10,10 @@ import {
   calculateTargetBitrate,
 } from '../src/utils/files.js';
 import { buildArgs } from '../src/services/ffmpegService.js';
+import {
+  computeTextWatermarkDimensions,
+  renderTextWatermarkFile,
+} from '../src/utils/textWatermark.js';
 
 test('formatBytes handles zero, negative, sub-KB, KB, MB and GB accurately', () => {
   assert.equal(formatBytes(0), '0 B');
@@ -219,4 +223,16 @@ test('buildArgs emits constrained VBV bitrate flags instead of -crf when targetV
   assert.equal(args[args.indexOf('-maxrate') + 1], '1150k');
   assert.equal(args[args.indexOf('-bufsize') + 1], '2000k');
   assert.equal(args[args.indexOf('-b:a') + 1], '96k');
+});
+
+test('computeTextWatermarkDimensions ensures positive even dimensions with padding', () => {
+  const dims = computeTextWatermarkDimensions(301, 96, 24);
+  assert.equal(dims.width % 2, 0);
+  assert.equal(dims.height % 2, 0);
+  assert.ok(dims.width >= 348);
+  assert.ok(dims.height >= 144);
+});
+
+test('renderTextWatermarkFile returns null for empty or whitespace-only text', async () => {
+  assert.equal(await renderTextWatermarkFile({ text: '   ', color: '#ffffff', shadow: true }), null);
 });
