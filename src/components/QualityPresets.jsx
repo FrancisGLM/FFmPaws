@@ -58,6 +58,7 @@ export default function QualityPresets({
   disabledEngine,
   buttonLabel,
   effectiveDuration = 0,
+  sourceDuration = 0,
   originalSize = 0,
   videoInfoLoaded = false,
   isBulk = false,
@@ -70,6 +71,7 @@ export default function QualityPresets({
   };
 
   const hasTarget = config.targetSizeMB > 0;
+  const isEngineBlocked = disabledEngine && (!webCodecsOk || config.engine === 'wasm');
 
   const targetEstimate = !isBulk && hasTarget && effectiveDuration > 0
     ? calculateTargetBitrate({
@@ -78,7 +80,7 @@ export default function QualityPresets({
         audioBitrate: config.audioBitrate,
         muteAudio: config.muteAudio,
         sourceFileSizeBytes: originalSize,
-        sourceDurationSec: effectiveDuration,
+        sourceDurationSec: sourceDuration || effectiveDuration,
       })
     : null;
 
@@ -269,13 +271,15 @@ export default function QualityPresets({
           <div className="adv-row">
             <label>Ancho Máximo (Escala):</label>
             <select
-              value={config.customWidth}
+              value={hasTarget && !config.widthIsExplicit ? 0 : config.customWidth}
               onChange={(e) => {
                 const val = parseInt(e.target.value, 10);
                 patch({ customWidth: val, widthIsExplicit: val > 0 });
               }}
             >
-              <option value="0">Original (Sin escalar)</option>
+              <option value="0">
+                {hasTarget && !config.widthIsExplicit ? 'Automático (según tamaño objetivo)' : 'Original (Sin escalar)'}
+              </option>
               <option value="1920">1920px (Full HD)</option>
               <option value="1280">1280px (HD 720p)</option>
               <option value="854">854px (FWVGA 480p)</option>
@@ -344,7 +348,7 @@ export default function QualityPresets({
       <button
         className="run-btn"
         onClick={handleRun}
-        disabled={isProcessing || disabledEngine}
+        disabled={isProcessing || isEngineBlocked}
       >
         <Play className="w-5 h-5 fill-current" />
         {isProcessing ? 'Comprimiendo video...' : (buttonLabel || 'Comprimir Video Ahora')}

@@ -236,3 +236,20 @@ test('computeTextWatermarkDimensions ensures positive even dimensions with paddi
 test('renderTextWatermarkFile returns null for empty or whitespace-only text', async () => {
   assert.equal(await renderTextWatermarkFile({ text: '   ', color: '#ffffff', shadow: true }), null);
 });
+
+test('calculateTargetBitrate steps down audio against source bitrate for low-bitrate files smaller than target', () => {
+  // 2 MB over 120s ~= 139.8 kbps total; with 10 MB target and 160k requested audio,
+  // audio must step down to 48k so output does not inflate above source unnecessarily.
+  const res = calculateTargetBitrate({
+    targetSizeMB: 10,
+    durationSec: 120,
+    audioBitrate: '160k',
+    muteAudio: false,
+    sourceFileSizeBytes: 2 * 1024 * 1024,
+    sourceDurationSec: 120,
+  });
+  assert.equal(res.cappedBySource, true);
+  assert.equal(res.effectiveAudioBitrate, '48k');
+  assert.equal(res.audioBps, 48_000);
+  assert.equal(res.videoBps, 100_000);
+});

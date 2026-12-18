@@ -427,6 +427,7 @@ export default function App() {
             isProcessing={isProcessing}
             disabledEngine={engineState.status === 'error'}
             effectiveDuration={effectiveDuration}
+            sourceDuration={videoDuration || videoInfo?.duration || 0}
             originalSize={currentFile?.size || 0}
             videoInfoLoaded={videoInfoLoaded}
           />

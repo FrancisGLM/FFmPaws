@@ -96,6 +96,11 @@ export function calculateTargetBitrate({
 
   const usableBits = targetSizeMB * 1024 * 1024 * 0.94 * 8;
   const totalBps = usableBits / durationSec;
+  const srcDur = sourceDurationSec > 0 ? sourceDurationSec : durationSec;
+  const srcTotalBps = sourceFileSizeBytes > 0 && srcDur > 0
+    ? (sourceFileSizeBytes * 8) / srcDur
+    : 0;
+  const effectiveBudgetBps = srcTotalBps > 0 ? Math.min(totalBps, srcTotalBps) : totalBps;
 
   let audioBps = 0;
   let effectiveAudioBitrate = null;
@@ -103,8 +108,8 @@ export function calculateTargetBitrate({
   if (!muteAudio) {
     const reqKbps = parseInt(String(audioBitrate || '128k'), 10) || 128;
     let chosenKbps = reqKbps;
-    if (reqKbps * 1000 > totalBps * 0.35) {
-      const budgetKbps = (totalBps * 0.25) / 1000;
+    if (reqKbps * 1000 > effectiveBudgetBps * 0.35) {
+      const budgetKbps = (effectiveBudgetBps * 0.25) / 1000;
       const tier = AAC_TIERS_KBPS.find((k) => k <= reqKbps && k <= budgetKbps);
       chosenKbps = tier ?? 48;
     }
@@ -117,9 +122,7 @@ export function calculateTargetBitrate({
 
   let cappedVideoBps = rawVideoBps;
   let cappedBySource = false;
-  const srcDur = sourceDurationSec > 0 ? sourceDurationSec : durationSec;
-  if (sourceFileSizeBytes > 0 && srcDur > 0) {
-    const srcTotalBps = (sourceFileSizeBytes * 8) / srcDur;
+  if (srcTotalBps > 0) {
     const srcVideoCap = Math.max(MIN_VIDEO_BPS, Math.round((srcTotalBps - audioBps) * 0.95));
     if (rawVideoBps > srcVideoCap) {
       cappedVideoBps = srcVideoCap;
