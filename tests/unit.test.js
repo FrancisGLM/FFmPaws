@@ -7,6 +7,7 @@ import {
   getExt,
   stripExt,
   probeVideo,
+  calculateTargetBitrate,
 } from '../src/utils/files.js';
 import { buildArgs } from '../src/services/ffmpegService.js';
 
@@ -136,4 +137,68 @@ test('probeVideo sanitizes Infinity duration and cleans up exactly once', async 
     URL.createObjectURL = origCreate;
     URL.revokeObjectURL = origRevoke;
   }
+});
+
+test('calculateTargetBitrate returns null on invalid target or duration', () => {
+  assert.equal(calculateTargetBitrate({ targetSizeMB: 0, durationSec: 60 }), null);
+  assert.equal(calculateTargetBitrate({ targetSizeMB: 10, durationSec: 0 }), null);
+  assert.equal(calculateTargetBitrate({ targetSizeMB: -5, durationSec: 30 }), null);
+  assert.equal(calculateTargetBitrate({ targetSizeMB: NaN, durationSec: 30 }), null);
+});
+
+test('calculateTargetBitrate computes 6% overhead margin, audio budget, and suggestedWidth', () => {
+  const res = calculateTargetBitrate({
+    targetSizeMB: 10,
+    durationSec: 60,
+    audioBitrate: '128k',
+    muteAudio: false,
+  });
+  assert.ok(res);
+  assert.equal(res.audioBps, 128_000);
+  assert.equal(res.effectiveAudioBitrate, '128k');
+  assert.equal(res.suggestedWidth, 1280);
+  assert.equal(res.tooSmall, false);
+  assert.equal(res.cappedBySource, false);
+  assert.ok(res.videoBps > 1_180_000 && res.videoBps < 1_195_000);
+});
+
+test('calculateTargetBitrate zeroes audio when muteAudio is true and preserves high-bitrate width', () => {
+  const res = calculateTargetBitrate({
+    targetSizeMB: 25,
+    durationSec: 30,
+    audioBitrate: '160k',
+    muteAudio: true,
+  });
+  assert.equal(res.audioBps, 0);
+  assert.equal(res.effectiveAudioBitrate, null);
+  assert.equal(res.suggestedWidth, 0);
+  assert.equal(res.tooSmall, false);
+});
+
+test('calculateTargetBitrate steps down audio and flags tooSmall on extreme targets', () => {
+  const res = calculateTargetBitrate({
+    targetSizeMB: 1,
+    durationSec: 120,
+    audioBitrate: '160k',
+    muteAudio: false,
+  });
+  assert.equal(res.effectiveAudioBitrate, '48k');
+  assert.equal(res.audioBps, 48_000);
+  assert.equal(res.videoBps, 100_000);
+  assert.equal(res.tooSmall, true);
+  assert.equal(res.suggestedWidth, 640);
+});
+
+test('calculateTargetBitrate caps videoBps at 95% of source video bitrate when target exceeds original size', () => {
+  const res = calculateTargetBitrate({
+    targetSizeMB: 10,
+    durationSec: 60,
+    audioBitrate: '128k',
+    muteAudio: false,
+    sourceFileSizeBytes: 4 * 1024 * 1024,
+    sourceDurationSec: 60,
+  });
+  assert.equal(res.cappedBySource, true);
+  assert.ok(res.videoBps <= 420_000 && res.videoBps >= 390_000);
+  assert.equal(res.suggestedWidth, 640);
 });
