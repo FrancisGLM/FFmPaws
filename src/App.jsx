@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import HeroDropzone from './components/HeroDropzone';
 import Sidebar from './components/Sidebar';
-import QualityPresets from './components/QualityPresets';
+import QualityPresets, { DEFAULT_COMPRESSION_CONFIG } from './components/QualityPresets';
 import TrimTool from './components/TrimTool';
 import CropTool from './components/CropTool';
 import WatermarkTool from './components/WatermarkTool';
@@ -11,7 +11,7 @@ import LedgerProgress from './components/LedgerProgress';
 import ResultStats from './components/ResultStats';
 import { compressVideo, webCodecsAvailable } from './services/compressor';
 import { getFFmpeg } from './services/ffmpegService';
-import { isVideoFile, stripExt } from './utils/files';
+import { isVideoFile, probeVideo, stripExt } from './utils/files';
 import { AlertTriangle, Heart, Cpu, UploadCloud } from 'lucide-react';
 
 export default function App() {
@@ -28,6 +28,10 @@ export default function App() {
   const [progress, setProgress] = useState({ pct: 0, etaSec: null, speed: 0 });
   const [engineUsed, setEngineUsed] = useState(null);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [videoInfo, setVideoInfo] = useState(null);
+  const [videoInfoLoaded, setVideoInfoLoaded] = useState(false);
+  const [singleConfig, setSingleConfig] = useState(DEFAULT_COMPRESSION_CONFIG);
+  const [bulkConfig, setBulkConfig] = useState(DEFAULT_COMPRESSION_CONFIG);
   const [logLines, setLogLines] = useState([]);
   const [errorMsg, setErrorMsg] = useState(null);
 
@@ -123,6 +127,26 @@ export default function App() {
     initEngine();
   }, []);
 
+  useEffect(() => {
+    if (!currentFile) {
+      setVideoInfo(null);
+      setVideoInfoLoaded(false);
+      return;
+    }
+    let cancelled = false;
+    setVideoInfo(null);
+    setVideoInfoLoaded(false);
+    probeVideo(currentFile).then((info) => {
+      if (cancelled) return;
+      setVideoInfo(info);
+      setVideoInfoLoaded(true);
+      if (info.duration > 0) {
+        setVideoDuration((prev) => prev || info.duration);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [currentFile]);
+
   const handleFilesSelect = (files) => {
     setErrorMsg(null);
     if (!files || files.length === 0) return;
@@ -136,6 +160,7 @@ export default function App() {
       setVideoDuration(0);
       setCropRect({ x: 0, y: 0, w: 100, h: 100 });
       updateWatermark(null);
+      setSingleConfig((prev) => ({ ...prev, targetSizeMB: null }));
       if (activeTool === 'bulk') setActiveTool('compress');
     } else {
       // Multiple files -> Bulk mode
@@ -158,6 +183,7 @@ export default function App() {
     setVideoDuration(0);
     setCropRect({ x: 0, y: 0, w: 100, h: 100 });
     updateWatermark(null);
+    setSingleConfig((prev) => ({ ...prev, targetSizeMB: null }));
   };
 
   // Use compressed video as new input
@@ -171,6 +197,7 @@ export default function App() {
     setVideoDuration(0);
     setCropRect({ x: 0, y: 0, w: 100, h: 100 });
     updateWatermark(null);
+    setSingleConfig((prev) => ({ ...prev, targetSizeMB: null }));
     resetLogs();
     setProgress({ pct: 0, etaSec: null, speed: 0 });
     setErrorMsg(null);
@@ -183,6 +210,10 @@ export default function App() {
     trimStart > 0.05 ||
     (trimEnd > 0 && (videoDuration === 0 ? trimEnd !== trimStart : trimEnd < videoDuration - 0.05));
   const isCropped = cropRect.x !== 0 || cropRect.y !== 0 || cropRect.w !== 100 || cropRect.h !== 100;
+  const effectiveDuration =
+    isTrimmed && trimEnd > trimStart
+      ? trimEnd - trimStart
+      : (videoDuration || videoInfo?.duration || 0);
 
   // `forBulk`: el recorte y el reencuadre de UN video no tienen sentido para otros; solo se
   // reutiliza la marca de agua.
@@ -215,6 +246,8 @@ export default function App() {
         file: currentFile,
         settings,
         extras: buildExtras(),
+        engine: settings.engine || 'auto',
+        probe: videoInfo,
         signal: ac.signal,
         onLog: pushLog,
         onProgress: pushProgress,
@@ -289,6 +322,7 @@ export default function App() {
           file: bulkFiles[i],
           settings,
           extras: buildExtras(true),
+          engine: settings.engine || 'auto',
           signal: ac.signal,
           onLog: pushLog,
           onProgress: pushProgress,
@@ -387,9 +421,15 @@ export default function App() {
       case 'compress':
         return (
           <QualityPresets
+            config={singleConfig}
+            onConfigChange={setSingleConfig}
             onStartCompress={handleStartCompress}
             isProcessing={isProcessing}
             disabledEngine={engineState.status === 'error'}
+            effectiveDuration={effectiveDuration}
+            sourceDuration={videoDuration || videoInfo?.duration || 0}
+            originalSize={currentFile?.size || 0}
+            videoInfoLoaded={videoInfoLoaded}
           />
         );
       case 'trim':
@@ -443,6 +483,7 @@ export default function App() {
 
         <HeroDropzone
           currentFile={currentFile}
+          videoInfo={videoInfo}
           onFilesSelect={handleFilesSelect}
           onChangeFile={handleChangeFile}
           onError={(msg) => setErrorMsg(msg)}
@@ -490,9 +531,12 @@ export default function App() {
 
             {activeTool === 'bulk' && bulkFiles.length > 0 && (
               <QualityPresets
+                config={bulkConfig}
+                onConfigChange={setBulkConfig}
                 onStartCompress={handleBulkStart}
                 isProcessing={isProcessing}
                 disabledEngine={engineState.status === 'error'}
+                isBulk={true}
                 buttonLabel={isProcessing ? `Procesando... (${bulkCurrentIndex + 1}/${bulkFiles.length})` : `Comprimir ${bulkFiles.length} videos`}
               />
             )}

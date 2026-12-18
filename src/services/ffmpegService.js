@@ -12,7 +12,7 @@
  */
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile, toBlobURL } from '@ffmpeg/util';
-import { CancelError, getExt } from '../utils/files.js';
+import { CancelError, getExt, calculateTargetBitrate } from '../utils/files.js';
 
 export { formatBytes } from '../utils/files.js';
 
@@ -111,7 +111,15 @@ const timeToSec = (h, m, s) => parseInt(h, 10) * 3600 + parseInt(m, 10) * 60 + p
 /**
  * Construye los argumentos de ffmpeg. Exportada para poder probarla de forma aislada.
  */
-export function buildArgs({ inputPath, outputName, watermarkName, settings, extras, threads }) {
+export function buildArgs({
+  inputPath,
+  outputName,
+  watermarkName,
+  settings,
+  extras,
+  threads,
+  targetVideoBps = 0,
+}) {
   const args = ['-hide_banner', '-nostdin'];
   const hasTrimStart = extras?.trimStart > 0;
 
@@ -177,7 +185,16 @@ export function buildArgs({ inputPath, outputName, watermarkName, settings, extr
   args.push(
     '-c:v', 'libx264',
     '-preset', settings.presetSpeed || 'superfast',
-    '-crf', String(settings.crf),
+  );
+  if (targetVideoBps > 0) {
+    const kbps = Math.max(100, Math.round(targetVideoBps / 1000));
+    const maxrateKbps = Math.round(kbps * 1.15);
+    const bufsizeKbps = Math.round(kbps * 2);
+    args.push('-b:v', `${kbps}k`, '-maxrate', `${maxrateKbps}k`, '-bufsize', `${bufsizeKbps}k`);
+  } else {
+    args.push('-crf', String(settings.crf));
+  }
+  args.push(
     '-pix_fmt', 'yuv420p',
     '-max_muxing_queue_size', '1024',
     '-movflags', '+faststart',
@@ -253,9 +270,43 @@ export async function ffmpegCompress({ file, settings, extras, probe, onStatus, 
 
     if (wmName) await ffmpeg.writeFile(wmName, await fetchFile(extras.watermark.file));
 
+    const effectiveSettings = { ...settings };
+    let targetVideoBps = 0;
+    if (settings.targetSizeMB > 0) {
+      if (expected > 0) {
+        const target = calculateTargetBitrate({
+          targetSizeMB: settings.targetSizeMB,
+          durationSec: expected,
+          audioBitrate: settings.audioBitrate,
+          muteAudio: settings.muteAudio,
+          sourceFileSizeBytes: file.size,
+          sourceDurationSec: probe?.duration || expected,
+        });
+        if (target) {
+          targetVideoBps = target.videoBps;
+          if (!effectiveSettings.width && target.suggestedWidth) {
+            effectiveSettings.width = target.suggestedWidth;
+          }
+          if (target.effectiveAudioBitrate) {
+            effectiveSettings.audioBitrate = target.effectiveAudioBitrate;
+          }
+          onLog?.(
+            `[ffmpeg] objetivo ${settings.targetSizeMB} MB -> video ~${(target.videoBps / 1e6).toFixed(2)} Mbps` +
+            (target.suggestedWidth && !settings.width ? ` · escala auto máx. ${target.suggestedWidth}px` : '')
+          );
+        }
+      } else {
+        effectiveSettings.crf = settings.crf || 24;
+        onLog?.(
+          `[ffmpeg] no se pudo determinar la duración del contenedor; usando CRF ${effectiveSettings.crf} de respaldo.`
+        );
+      }
+    }
+
     const args = buildArgs({
-      inputPath, outputName, watermarkName: wmName, settings, extras,
+      inputPath, outputName, watermarkName: wmName, settings: effectiveSettings, extras,
       threads: threaded ? getThreadCount() : 1,
+      targetVideoBps,
     });
 
     onStatus?.(threaded ? `Comprimiendo (${getThreadCount()} hilos)...` : 'Comprimiendo...');

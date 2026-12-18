@@ -70,3 +70,79 @@ export class CancelError extends Error {
     this.name = 'CancelError';
   }
 }
+
+const AAC_TIERS_KBPS = [160, 128, 96, 64, 48];
+const MIN_VIDEO_BPS = 100_000;
+
+/**
+ * Calcula bitrate de video y audio objetivo para acercarse a un tamaño en MB,
+ * reservando 6% de overhead del contenedor MP4 y aplicando tope del 95% del
+ * bitrate original cuando el origen ya pesa menos que el límite.
+ */
+export function calculateTargetBitrate({
+  targetSizeMB,
+  durationSec,
+  audioBitrate = '128k',
+  muteAudio = false,
+  sourceFileSizeBytes = 0,
+  sourceDurationSec = 0,
+}) {
+  if (
+    !Number.isFinite(targetSizeMB) || targetSizeMB <= 0 ||
+    !Number.isFinite(durationSec) || durationSec <= 0
+  ) {
+    return null;
+  }
+
+  const usableBits = targetSizeMB * 1024 * 1024 * 0.94 * 8;
+  const totalBps = usableBits / durationSec;
+  const srcDur = sourceDurationSec > 0 ? sourceDurationSec : durationSec;
+  const srcTotalBps = sourceFileSizeBytes > 0 && srcDur > 0
+    ? (sourceFileSizeBytes * 8) / srcDur
+    : 0;
+  const effectiveBudgetBps = srcTotalBps > 0 ? Math.min(totalBps, srcTotalBps) : totalBps;
+
+  let audioBps = 0;
+  let effectiveAudioBitrate = null;
+
+  if (!muteAudio) {
+    const reqKbps = parseInt(String(audioBitrate || '128k'), 10) || 128;
+    let chosenKbps = reqKbps;
+    if (reqKbps * 1000 > effectiveBudgetBps * 0.35) {
+      const budgetKbps = (effectiveBudgetBps * 0.25) / 1000;
+      const tier = AAC_TIERS_KBPS.find((k) => k <= reqKbps && k <= budgetKbps);
+      chosenKbps = tier ?? 48;
+    }
+    audioBps = chosenKbps * 1000;
+    effectiveAudioBitrate = `${chosenKbps}k`;
+  }
+
+  const rawVideoBps = Math.round(totalBps - audioBps);
+  const tooSmall = rawVideoBps < MIN_VIDEO_BPS;
+
+  let cappedVideoBps = rawVideoBps;
+  let cappedBySource = false;
+  if (srcTotalBps > 0) {
+    const srcVideoCap = Math.max(MIN_VIDEO_BPS, Math.round((srcTotalBps - audioBps) * 0.95));
+    if (rawVideoBps > srcVideoCap) {
+      cappedVideoBps = srcVideoCap;
+      cappedBySource = true;
+    }
+  }
+
+  const videoBps = Math.max(MIN_VIDEO_BPS, cappedVideoBps);
+
+  let suggestedWidth = 0;
+  if (videoBps < 450_000) suggestedWidth = 640;
+  else if (videoBps < 900_000) suggestedWidth = 854;
+  else if (videoBps < 2_000_000) suggestedWidth = 1280;
+
+  return {
+    videoBps,
+    audioBps,
+    effectiveAudioBitrate,
+    suggestedWidth,
+    tooSmall,
+    cappedBySource,
+  };
+}
